@@ -1,0 +1,49 @@
+# Dependencias
+node_modules/
+jspm_packages/
+web_modules/
+
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Variaveis de ambiente (Seguranca)
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+.env.sample
+!.env.example
+
+# Builds e Resultados de Compilacao
+dist/
+build/
+out/
+.next/
+.nuxt/
+
+# IDEs e Editores
+.vscode/
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Cache do Sistema e Ferramentas
+.eslintcache
+.stylelintcache
+.prettiercache
+.npm
+.yarn-cache/
+.pnpm-store/
+
+# Arquivos do Sistema Operacional
+.DS_Store
+Thumbs.db
