@@ -47,3 +47,9 @@ out/
 # Arquivos do Sistema Operacional
 .DS_Store
 Thumbs.db
+
+# Arquivo morto e faturas reais (dados pessoais)
+0ld/
+*.xls
+*.xlsx
+*.csv
