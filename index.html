@@ -2,218 +2,218 @@
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8">
-  <title>Leitor & Projetor de Faturas XP</title>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-  <style>
-    body { font-family: Arial, sans-serif; margin: 30px; background-color: #f4f6f8; color: #333; }
-    .card { background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,0.1); margin-bottom: 20px; }
-    .input-group { margin-bottom: 15px; }
-    label { display: block; font-weight: bold; margin-bottom: 5px; }
-    input[type="file"], input[type="password"] { padding: 8px; border: 1px solid #ccc; border-radius: 4px; width: 100%; max-width: 300px; }
-    button { padding: 10px 20px; background-color: #0066cc; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 14px; }
-    button:hover { background-color: #004999; }
-    .fatura-titulo { margin-top: 30px; color: #0066cc; border-bottom: 2px solid #0066cc; padding-bottom: 5px; }
-    .resumo { display: flex; gap: 20px; font-size: 16px; margin-bottom: 15px; }
-    .resumo div { background: #eef4ff; padding: 10px 15px; border-radius: 6px; border-left: 4px solid #0066cc; }
-    table { width: 100%; border-collapse: collapse; background: white; border-radius: 8px; overflow: hidden; box-shadow: 0 2px 8px rgba(0,0,0,0.1); margin-bottom: 25px; }
-    th, td { text-align: left; padding: 12px 15px; border-bottom: 1px solid #ddd; }
-    th { background-color: #0066cc; color: white; }
-    tr:hover { background-color: #f1f1f1; }
-    .valor-negativo { color: #d9534f; font-weight: bold; }
-    .tag-projecao { background-color: #fff3cd; color: #856404; padding: 2px 6px; border-radius: 4px; font-size: 12px; margin-left: 8px; }
-  </style>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Leitor de Faturas & Dashboard</title>
+  <link rel="stylesheet" href="style.css">
+  <!-- Chart.js CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <!-- SheetJS CDN para leitura de Excel / CSV -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <!-- Supabase JS CDN (deve vir antes de app.js) -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
 
-  <h1>Leitor e Projetor de Faturas XP</h1>
+  <header class="app-header">
+    <h1>💳 Dashboard de Faturas</h1>
+    <p>Importe suas planilhas de cartão de crédito e acompanhe seus gastos</p>
+  </header>
 
-  <div class="card">
-    <div class="input-group">
-      <label for="pdfFile">Selecione o PDF da Fatura:</label>
-      <input type="file" id="pdfFile" accept="application/pdf">
-    </div>
-    <div class="input-group">
-      <label for="pdfPassword">Senha do PDF (se houver):</label>
-      <input type="password" id="pdfPassword" placeholder="Digite a senha">
-    </div>
-    <button onclick="processarPDF()">Processar e Projetar Faturas</button>
-  </div>
+  <main class="container">
+    <!-- Mensagens de status (importação, banco, edição) -->
+    <div id="fileInfo" class="file-info hidden"></div>
 
-  <div id="faturasContainer"></div>
+    <!-- Entrada de dados: importação e inserção manual (recolhível) -->
+    <details class="entrada-section" id="entradaSection">
+      <summary>➕ Adicionar lançamentos <span>importar planilha ou inserir manualmente</span></summary>
 
-  <script>
-    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    <!-- Seção de Importação de Arquivos -->
+    <section class="upload-section">
+      <div class="drop-zone" id="dropZone">
+        <span class="upload-icon">📁</span>
+        <p>Arraste e solte sua planilha (<strong>.xlsx, .csv</strong>) aqui ou</p>
+        <label for="fileInput" class="btn-primary">Selecionar Arquivo</label>
+        <input type="file" id="fileInput" accept=".xlsx, .xls, .csv" style="display: none;">
+      </div>
+    </section>
 
-    // Função auxiliar para somar meses a uma data no formato DD/MM/AAAA
-    function adicionarMeses(dataStr, mesesParaAdicionar) {
-      const [dia, mes, ano] = dataStr.split('/').map(Number);
-      const data = new Date(ano, mes - 1 + mesesParaAdicionar, dia);
-      
-      const d = String(data.getDate()).padStart(2, '0');
-      const m = String(data.getMonth() + 1).padStart(2, '0');
-      const a = data.getFullYear();
-      return `${d}/${m}/${a}`;
-    }
+    <!-- Inserção Manual -->
+    <section class="manual-section" id="manualSection">
+      <h2>Inserir Lançamento Manualmente</h2>
+      <form id="formManual" class="manual-form">
+        <div class="campo">
+          <label for="manualData">Data</label>
+          <input type="date" id="manualData" required>
+        </div>
 
-    function extrairEProjetarDados(textoBruto) {
-      // 1. Normalização do texto
-      const texto = textoBruto
-        .replace(/\s*\/\s*/g, '/')
-        .replace(/\s*,\s*/g, ',')
-        .replace(/\s*\.\s*/g, '.')
-        .replace(/R\s+\$/g, 'R$')
-        .replace(/US\s+\$/g, 'US$')
-        .replace(/-\s+(\d)/g, '-$1')
-        .replace(/\s+\*\s+/g, '*');
+        <div class="campo">
+          <label for="manualFatura">Fatura (MM/AAAA ou DÉBITO)</label>
+          <input type="text" id="manualFatura" placeholder="12/2026 ou DÉBITO" required>
+        </div>
 
-      const matchVencimento = texto.match(/Vencimento\s+(\d{2}\/\d{2}\/\d{4})/i);
-      const matchValorTotal = texto.match(/Valor\s+total\s+devido\s+(\d{1,3}(?:\.\d{3})*,\d{2})/i);
+        <div class="campo">
+          <label for="manualDescricao">Descrição</label>
+          <input type="text" id="manualDescricao" placeholder="Ex: Academia - 2/12" required>
+        </div>
 
-      const vencimentoBase = matchVencimento ? matchVencimento[1] : '10/08/2026';
+        <div class="campo">
+          <label for="manualCategoria">Categoria</label>
+          <select id="manualCategoria" required></select>
+        </div>
 
-      // Estrutura para armazenar as faturas agrupadas por Vencimento
-      const faturasPorMes = {};
-      faturasPorMes[vencimentoBase] = {
-        isProjecao: false,
-        totalDevido: matchValorTotal ? parseFloat(matchValorTotal[1].replace(/\./g, '').replace(',', '.')) : 0,
-        lancamentos: []
-      };
+        <div class="campo">
+          <label for="manualValor">Valor (R$)</label>
+          <input type="number" step="0.01" id="manualValor" placeholder="120.00" required>
+        </div>
 
-      const regexItem = /(\d{2}\/\d{2}\/\d{2})\s+(.+?)\s+(-?\d{1,3}(?:\.\d{3})*,\d{2})(?:\s+(-?\d{1,3}(?:\.\d{3})*,\d{2}))?/g;
-      let match;
+        <div class="campo">
+          <label for="manualParcelado">Parcelado</label>
+          <select id="manualParcelado" onchange="alternarCamposManualParcela()">
+            <option value="false" selected>Não</option>
+            <option value="true">Sim</option>
+          </select>
+        </div>
 
-      while ((match = regexItem.exec(texto)) !== null) {
-        const descricaoLimpa = match[2].trim();
+        <div class="campo">
+          <label for="manualParcelaAtual">Parcela Atual</label>
+          <input type="number" min="1" step="1" id="manualParcelaAtual" placeholder="Ex: 1" disabled>
+        </div>
 
-        if (
-          /SUBTOTAL/i.test(descricaoLimpa) ||
-          /^DESCRIÇÃO$/i.test(descricaoLimpa) ||
-          /^DESCRIÇÃO R\$ US\$$/i.test(descricaoLimpa)
-        ) {
-          continue;
-        }
+        <div class="campo">
+          <label for="manualTotalParcelas">Total de Parcelas</label>
+          <input type="number" min="1" step="1" id="manualTotalParcelas" placeholder="Ex: 6" disabled>
+        </div>
 
-        const valorRS = parseFloat(match[3].replace(/\./g, '').replace(',', '.'));
-        const valorUS = match[4] ? parseFloat(match[4].replace(/\./g, '').replace(',', '.')) : 0;
+        <div class="campo campo-acoes">
+          <button type="submit" class="btn-primary">Adicionar ao Banco</button>
+        </div>
+      </form>
+    </section>
+    </details>
 
-        // Adiciona à fatura atual
-        faturasPorMes[vencimentoBase].lancamentos.push({
-          data: match[1],
-          descricao: descricaoLimpa,
-          valorRS,
-          valorUS
-        });
+    <!-- Filtros de visualização -->
+    <section class="filtros-section hidden" id="filtrosSection" aria-label="Filtros de visualização">
+      <div class="filtros-linha">
+        <span class="filtros-rotulo">Período por</span>
+        <div class="segmentado" role="radiogroup" aria-label="Base do período">
+          <label><input type="radio" name="filtroBase" value="fatura"> Fatura</label>
+          <label><input type="radio" name="filtroBase" value="data"> Data da compra</label>
+        </div>
+        <label class="check-inline" id="filtroDebitoWrap">
+          <input type="checkbox" id="filtroIncluirDebito"> Incluir DÉBITO
+        </label>
+      </div>
 
-        // 2. Lógica de Projeção para Parcelados (Ex: "Parcela 9/12")
-        const regexParcela = /Parcela\s+(\d+)\s*\/\s*(\d+)/i;
-        const matchParcela = descricaoLimpa.match(regexParcela);
+      <div class="filtros-linha">
+        <div class="chips" id="filtroPresets"></div>
+      </div>
 
-        if (matchParcela) {
-          const parcelaAtual = parseInt(matchParcela[1]);
-          const totalParcelas = parseInt(matchParcela[2]);
-          const parcelasRestantes = totalParcelas - parcelaAtual;
+      <div class="filtros-linha filtros-personalizado hidden" id="filtroPersonalizado">
+        <div class="campo" data-base="fatura">
+          <label for="filtroFaturaDe">Fatura de</label>
+          <select id="filtroFaturaDe"></select>
+        </div>
+        <div class="campo" data-base="fatura">
+          <label for="filtroFaturaAte">Fatura até</label>
+          <select id="filtroFaturaAte"></select>
+        </div>
+        <div class="campo" data-base="data">
+          <label for="filtroDataDe">Compra de</label>
+          <input type="date" id="filtroDataDe">
+        </div>
+        <div class="campo" data-base="data">
+          <label for="filtroDataAte">Compra até</label>
+          <input type="date" id="filtroDataAte">
+        </div>
+      </div>
 
-          for (let i = 1; i <= parcelasRestantes; i++) {
-            const proxVencimento = adicionarMeses(vencimentoBase, i);
-            const numNovaParcela = parcelaAtual + i;
-            const novaDescricao = descricaoLimpa.replace(regexParcela, `Parcela ${numNovaParcela}/${totalParcelas}`);
+      <div class="filtros-linha">
+        <span class="filtros-rotulo">Categorias</span>
+        <div class="chips" id="filtroCategorias"></div>
+        <button type="button" class="btn-link" id="filtroCategoriasTodas">Todas</button>
+        <button type="button" class="btn-link" id="filtroCategoriasNenhuma">Nenhuma</button>
+      </div>
 
-            if (!faturasPorMes[proxVencimento]) {
-              faturasPorMes[proxVencimento] = {
-                isProjecao: true,
-                totalDevido: 0,
-                lancamentos: []
-              };
-            }
+      <div class="filtros-linha filtros-campos">
+        <div class="campo">
+          <label for="filtroTipo">Tipo</label>
+          <select id="filtroTipo">
+            <option value="todos">Todos</option>
+            <option value="gastos">Gastos</option>
+            <option value="creditos">Créditos / estornos</option>
+          </select>
+        </div>
+        <div class="campo">
+          <label for="filtroParcelado">Parcelado</label>
+          <select id="filtroParcelado">
+            <option value="todos">Todos</option>
+            <option value="sim">Sim</option>
+            <option value="nao">Não</option>
+          </select>
+        </div>
+        <div class="campo campo-busca">
+          <label for="filtroBusca">Buscar na descrição</label>
+          <input type="search" id="filtroBusca" placeholder="Ex: uber, amazon…">
+        </div>
+      </div>
 
-            faturasPorMes[proxVencimento].lancamentos.push({
-              data: match[1],
-              descricao: novaDescricao,
-              valorRS,
-              valorUS
-            });
+      <div class="filtros-rodape">
+        <span id="filtroContador"></span>
+        <button type="button" class="btn-link" id="filtroLimpar">Limpar filtros</button>
+      </div>
+    </section>
 
-            faturasPorMes[proxVencimento].totalDevido += valorRS;
-          }
-        }
-      }
+    <!-- Indicadores do recorte filtrado -->
+    <section class="summary-section hidden" id="summarySection">
+      <div class="card">
+        <h3>Total gasto</h3>
+        <p id="kpiTotalGasto">R$ 0,00</p>
+      </div>
+      <div class="card">
+        <h3>Créditos / estornos</h3>
+        <p id="kpiCreditos">R$ 0,00</p>
+      </div>
+      <div class="card">
+        <h3>Lançamentos</h3>
+        <p id="kpiQtdLancamentos">0</p>
+      </div>
+      <div class="card">
+        <h3>Maior categoria</h3>
+        <p id="kpiMaiorCategoria">-</p>
+      </div>
+    </section>
 
-      return faturasPorMes;
-    }
+    <!-- Gráficos por Categoria -->
+    <section class="charts-section hidden" id="chartsSection">
+      <div class="chart-card">
+        <h3>Gastos por Categoria (R$)</h3>
+        <div class="chart-container">
+          <canvas id="graficoBarrasCategoria"></canvas>
+        </div>
+      </div>
 
-    async function processarPDF() {
-      const fileInput = document.getElementById('pdfFile');
-      const passwordInput = document.getElementById('pdfPassword');
+      <div class="chart-card">
+        <h3>Distribuição por Categoria (%)</h3>
+        <div class="chart-container">
+          <canvas id="graficoPizzaCategoria"></canvas>
+        </div>
+      </div>
+    </section>
 
-      if (!fileInput.files[0]) {
-        alert("Por favor, selecione o arquivo PDF.");
-        return;
-      }
+    <!-- Tabela Prévia de Dados Lidos -->
+    <section class="table-section hidden" id="tableSection">
+      <h2>Lançamentos Salvos</h2>
+      <div class="table-wrapper">
+        <table id="dataTable">
+          <thead>
+            <tr id="tableHeader"></tr>
+          </thead>
+          <tbody id="tableBody"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
 
-      const file = fileInput.files[0];
-      const typedArray = new Uint8Array(await file.arrayBuffer());
-
-      try {
-        const pdfDocument = await pdfjsLib.getDocument({
-          data: typedArray,
-          password: passwordInput.value
-        }).promise;
-
-        let textoCompleto = '';
-        for (let pageNum = 1; pageNum <= pdfDocument.numPages; pageNum++) {
-          const page = await pdfDocument.getPage(pageNum);
-          const textContent = await page.getTextContent();
-          textoCompleto += textContent.items.map(item => item.str).join(' ') + '\n';
-        }
-
-        const faturas = extrairEProjetarDados(textoCompleto);
-        renderizarTabelas(faturas);
-
-      } catch (erro) {
-        alert("Erro ao processar PDF: " + erro.message);
-      }
-    }
-
-    function renderizarTabelas(faturas) {
-      const container = document.getElementById('faturasContainer');
-      container.innerHTML = '';
-
-      Object.keys(faturas).forEach(vencimento => {
-        const fatura = faturas[vencimento];
-        
-        const html = `
-          <h2 class="fatura-titulo">
-            Fatura com Vencimento em: ${vencimento} 
-            ${fatura.isProjecao ? '<span class="tag-projecao">PROJEÇÃO FUTURA</span>' : ''}
-          </h2>
-          <div class="card resumo">
-            <div><strong>Vencimento:</strong> ${vencimento}</div>
-            <div><strong>Total Devido:</strong> ${fatura.totalDevido.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</div>
-          </div>
-          <table>
-            <thead>
-              <tr>
-                <th>Data</th>
-                <th>Descrição</th>
-                <th>Valor (R$)</th>
-                <th>Valor (US$)</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${fatura.lancamentos.map(item => `
-                <tr>
-                  <td>${item.data}</td>
-                  <td>${item.descricao}</td>
-                  <td class="${item.valorRS < 0 ? 'valor-negativo' : ''}">${item.valorRS.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</td>
-                  <td>${item.valorUS > 0 ? item.valorUS.toLocaleString('en-US', { style: 'currency', currency: 'USD' }) : '-'}</td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
-        `;
-        container.innerHTML += html;
-      });
-    }
-  </script>
+  <script src="app.js"></script>
 </body>
 </html>
