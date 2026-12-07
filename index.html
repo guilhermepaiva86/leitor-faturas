@@ -17,9 +17,24 @@
   <header class="app-header">
     <h1>💳 Dashboard de Faturas</h1>
     <p>Importe suas planilhas de cartão de crédito e acompanhe seus gastos</p>
+    <div class="sessao-usuario hidden" id="sessaoUsuario">
+      <span id="sessaoEmail"></span>
+      <button type="button" class="btn-sair" id="btnSair">Sair</button>
+    </div>
   </header>
 
-  <main class="container">
+  <!-- Login por magic link (exibido enquanto não há sessão) -->
+  <section class="login-section hidden" id="loginSection">
+    <h2>Entrar</h2>
+    <p>Informe seu e-mail para receber um link de acesso.</p>
+    <form id="formLogin" class="login-form">
+      <input type="email" id="loginEmail" placeholder="seu@email.com" autocomplete="email" required>
+      <button type="submit" class="btn-primary" id="btnLogin">Enviar link</button>
+    </form>
+    <p class="login-status" id="loginStatus" role="status"></p>
+  </section>
+
+  <main class="container hidden" id="appContent">
     <!-- Mensagens de status (importação, banco, edição) -->
     <div id="fileInfo" class="file-info hidden"></div>
 

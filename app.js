@@ -385,7 +385,7 @@ document.addEventListener('DOMContentLoaded', () => {
   popularSelectCategorias(document.getElementById('manualCategoria'), 'Outros');
   alternarCamposManualParcela();
   inicializarFiltros();
-  carregarDadosDoBanco();
+  inicializarAutenticacao();
 
   const inputDescricaoManual = document.getElementById('manualDescricao');
   if (inputDescricaoManual) {
@@ -396,6 +396,95 @@ document.addEventListener('DOMContentLoaded', () => {
     formManual.addEventListener('submit', inserirManualmente);
   }
 });
+
+// --- AUTENTICAÇÃO (MAGIC LINK) ---
+// A proteção real dos dados é feita pelo RLS no Supabase (ver supabase/rls.sql);
+// esta camada apenas controla o que a interface exibe.
+let usuarioAtualId = null;
+
+function inicializarAutenticacao() {
+  const loginSection = document.getElementById('loginSection');
+  const appContent = document.getElementById('appContent');
+  const sessaoUsuario = document.getElementById('sessaoUsuario');
+  const sessaoEmail = document.getElementById('sessaoEmail');
+  const formLogin = document.getElementById('formLogin');
+  const loginEmail = document.getElementById('loginEmail');
+  const loginStatus = document.getElementById('loginStatus');
+  const btnLogin = document.getElementById('btnLogin');
+  const btnSair = document.getElementById('btnSair');
+
+  if (!supabaseClient) {
+    loginSection.classList.remove('hidden');
+    loginStatus.textContent = 'Não foi possível carregar o Supabase. Verifique sua conexão.';
+    loginStatus.classList.add('erro');
+    formLogin.classList.add('hidden');
+    return;
+  }
+
+  function definirStatus(texto, erro = false) {
+    loginStatus.textContent = texto;
+    loginStatus.classList.toggle('erro', erro);
+  }
+
+  function aplicarSessao(session) {
+    const usuario = session ? session.user : null;
+    const novoId = usuario ? usuario.id : null;
+
+    if (usuario) {
+      loginSection.classList.add('hidden');
+      appContent.classList.remove('hidden');
+      sessaoEmail.textContent = usuario.email || '';
+      sessaoUsuario.classList.remove('hidden');
+    } else {
+      appContent.classList.add('hidden');
+      sessaoUsuario.classList.add('hidden');
+      loginSection.classList.remove('hidden');
+      dadosFaturasAcumulados = [];
+      fileInfo.classList.add('hidden');
+    }
+
+    // Recarrega apenas quando o usuário muda (evita recarregar a cada renovação de token).
+    if (novoId && novoId !== usuarioAtualId) {
+      // Fora do callback de onAuthStateChange, conforme recomendado pelo supabase-js.
+      setTimeout(carregarDadosDoBanco, 0);
+    }
+    usuarioAtualId = novoId;
+  }
+
+  supabaseClient.auth.onAuthStateChange((_evento, session) => aplicarSessao(session));
+
+  formLogin.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const email = loginEmail.value.trim();
+    if (!email) return;
+
+    btnLogin.disabled = true;
+    definirStatus('Enviando…');
+
+    const { error } = await supabaseClient.auth.signInWithOtp({
+      email,
+      options: {
+        shouldCreateUser: false,
+        emailRedirectTo: window.location.origin + window.location.pathname
+      }
+    });
+
+    btnLogin.disabled = false;
+    if (error) {
+      // Não revela se o e-mail está ou não cadastrado.
+      console.error('Erro no login:', error);
+      definirStatus(error.status === 429
+        ? 'Muitas tentativas. Aguarde alguns minutos e tente novamente.'
+        : 'Não foi possível enviar o link. Confira o e-mail ou fale com o administrador.', true);
+      return;
+    }
+    definirStatus('Pronto! Abra o link enviado para o seu e-mail neste dispositivo.');
+  });
+
+  btnSair.addEventListener('click', async () => {
+    await supabaseClient.auth.signOut();
+  });
+}
 
 function atualizarGraficos(dados) {
   if (!chartsSection || typeof Chart === 'undefined') return;
