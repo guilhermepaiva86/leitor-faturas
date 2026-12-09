@@ -166,6 +166,14 @@
             <option value="nao">Não</option>
           </select>
         </div>
+        <div class="campo">
+          <label for="filtroProjecoes">Projeções</label>
+          <select id="filtroProjecoes">
+            <option value="incluir">Incluir</option>
+            <option value="ocultar">Ocultar</option>
+            <option value="somente">Somente projeções</option>
+          </select>
+        </div>
         <div class="campo campo-busca">
           <label for="filtroBusca">Buscar na descrição</label>
           <input type="search" id="filtroBusca" placeholder="Ex: uber, amazon…">
@@ -191,6 +199,10 @@
       <div class="card">
         <h3>Lançamentos</h3>
         <p id="kpiQtdLancamentos">0</p>
+      </div>
+      <div class="card">
+        <h3>Parcelas projetadas</h3>
+        <p id="kpiProjetado">R$ 0,00</p>
       </div>
       <div class="card">
         <h3>Maior categoria</h3>

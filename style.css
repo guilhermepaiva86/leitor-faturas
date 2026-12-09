@@ -918,3 +918,34 @@ tbody tr:hover {
     flex-direction: column;
   }
 }
+
+/* Parcelas projetadas (projecao = true) */
+#dataTable tbody tr.linha-projecao td {
+  color: var(--text-muted);
+  font-style: italic;
+  background: repeating-linear-gradient(
+    -45deg,
+    transparent 0 8px,
+    rgba(37, 99, 235, 0.04) 8px 16px
+  );
+}
+
+.tag-projecao {
+  display: inline-block;
+  padding: 1px 6px;
+  margin-right: 4px;
+  border-radius: 4px;
+  border: 1px dashed var(--primary);
+  color: var(--primary);
+  font-size: 0.7rem;
+  font-style: normal;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  vertical-align: middle;
+}
+
+.acoes-projecao {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  cursor: help;
+}

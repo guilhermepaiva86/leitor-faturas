@@ -30,6 +30,7 @@ const PRESETS_POR_BASE = {
     { id: 'u12', rotulo: 'Últimas 12' },
     { id: 'ano', rotulo: 'Este ano' },
     { id: 'tudo', rotulo: 'Tudo' },
+    { id: 'proximas', rotulo: 'Próximas faturas' },
     { id: 'personalizado', rotulo: 'Personalizado' }
   ],
   data: [
@@ -56,6 +57,7 @@ function criarFiltrosPadrao() {
     categorias: null, // null = todas; array = somente as selecionadas
     tipo: 'todos',
     parcelado: 'todos',
+    projecoes: 'incluir', // incluir | ocultar | somente
     busca: ''
   };
 }
@@ -74,6 +76,7 @@ function carregarFiltrosSalvos() {
     if (f.categorias !== null && !Array.isArray(f.categorias)) f.categorias = null;
     if (!['todos', 'gastos', 'creditos'].includes(f.tipo)) f.tipo = 'todos';
     if (!['todos', 'sim', 'nao'].includes(f.parcelado)) f.parcelado = 'todos';
+    if (!['incluir', 'ocultar', 'somente'].includes(f.projecoes)) f.projecoes = 'incluir';
     f.incluirDebito = f.incluirDebito !== false;
     f.busca = String(f.busca || '');
     return f;
@@ -118,9 +121,11 @@ function competenciaDaLinha(linha) {
   return chaveDaFatura(linha.fatura);
 }
 
-function listarChavesFaturas(dados) {
+// apenasReais: ignora as projeções (que ocupam faturas futuras)
+function listarChavesFaturas(dados, apenasReais = false) {
   const chaves = new Set();
   dados.forEach(linha => {
+    if (apenasReais && ehProjecao(linha)) return;
     const chave = chaveDaFatura(linha.fatura);
     if (chave) chaves.add(chave);
   });
@@ -136,7 +141,8 @@ function subtrairDiasISO(dias) {
 // Converte o preset escolhido em um intervalo { de, ate } (limites vazios = abertos)
 function calcularIntervalo(f, dados) {
   if (f.base === 'fatura') {
-    const chaves = listarChavesFaturas(dados);
+    // "Última fatura" é a última fatura real, não a última com parcelas projetadas.
+    const chaves = listarChavesFaturas(dados, true);
     const ultima = chaves[chaves.length - 1] || '';
     const anoAtual = new Date().getFullYear();
 
@@ -146,6 +152,7 @@ function calcularIntervalo(f, dados) {
       case 'u6': return ultima ? { de: deslocarChaveMes(ultima, -5), ate: ultima } : { de: '', ate: '' };
       case 'u12': return ultima ? { de: deslocarChaveMes(ultima, -11), ate: ultima } : { de: '', ate: '' };
       case 'ano': return { de: `${anoAtual}-01`, ate: `${anoAtual}-12` };
+      case 'proximas': return ultima ? { de: deslocarChaveMes(ultima, 1), ate: '' } : { de: '', ate: '' };
       case 'personalizado': return { de: f.faturaDe, ate: f.faturaAte };
       default: return { de: '', ate: '' };
     }
@@ -175,6 +182,9 @@ function aplicarFiltros(dados, f) {
   const busca = normalizarTextoBusca(f.busca);
 
   return dados.filter(linha => {
+    if (f.projecoes === 'ocultar' && ehProjecao(linha)) return false;
+    if (f.projecoes === 'somente' && !ehProjecao(linha)) return false;
+
     if (f.base === 'fatura') {
       if (!f.incluirDebito && ehDebito(linha)) return false;
       if (de || ate) {
@@ -310,6 +320,7 @@ function renderizarFiltros(totalGeral, totalFiltrado) {
 
   document.getElementById('filtroTipo').value = filtros.tipo;
   document.getElementById('filtroParcelado').value = filtros.parcelado;
+  document.getElementById('filtroProjecoes').value = filtros.projecoes;
 
   const buscaEl = document.getElementById('filtroBusca');
   if (buscaEl.value !== filtros.busca) buscaEl.value = filtros.busca;
@@ -344,6 +355,8 @@ function inicializarFiltros() {
     .addEventListener('change', (e) => atualizarFiltros({ tipo: e.target.value }));
   document.getElementById('filtroParcelado')
     .addEventListener('change', (e) => atualizarFiltros({ parcelado: e.target.value }));
+  document.getElementById('filtroProjecoes')
+    .addEventListener('change', (e) => atualizarFiltros({ projecoes: e.target.value }));
   document.getElementById('filtroBusca')
     .addEventListener('input', (e) => atualizarFiltros({ busca: e.target.value }));
   document.getElementById('filtroLimpar')
@@ -357,10 +370,12 @@ function formatarBRL(valor) {
 function atualizarIndicadores(dados) {
   let totalGasto = 0;
   let totalCreditos = 0;
+  let totalProjetado = 0;
   const gastoPorCategoria = {};
 
   dados.forEach(linha => {
     const valor = Number(linha.valor || 0);
+    if (ehProjecao(linha)) totalProjetado += valor;
     if (valor > 0) {
       totalGasto += valor;
       const cat = (linha.categoria || 'Outros').trim();
@@ -376,6 +391,7 @@ function atualizarIndicadores(dados) {
   document.getElementById('kpiTotalGasto').textContent = formatarBRL(totalGasto);
   document.getElementById('kpiCreditos').textContent = formatarBRL(totalCreditos);
   document.getElementById('kpiQtdLancamentos').textContent = dados.length;
+  document.getElementById('kpiProjetado').textContent = formatarBRL(totalProjetado);
   document.getElementById('kpiMaiorCategoria').textContent = maiorCategoria
     ? `${maiorCategoria} · ${((maiorValor / totalGasto) * 100).toFixed(0)}%`
     : '-';
@@ -1402,27 +1418,219 @@ async function excluirLancamento(id) {
   }
 }
 
-async function carregarDadosDoBanco() {
-  if (!supabaseClient || SUPABASE_URL === 'SUA_PROJECT_URL') {
-    return;
+// --- PROJEÇÃO DE PARCELAS ---
+// Para cada compra parcelada, as parcelas que ainda não apareceram em nenhuma fatura
+// importada são gravadas no banco com projecao = true, nas faturas seguintes.
+// A sincronização é idempotente: cria as que faltam, atualiza as que mudaram e remove
+// as que deixaram de fazer sentido (ex.: a fatura real com aquela parcela foi importada,
+// ou o lançamento de origem foi editado/excluído).
+
+const REGEX_PARCELA = /(^|[^\d])(\d{1,2})\s*\/\s*(\d{1,2})(?!\d)/;
+
+function ehProjecao(linha) {
+  return linha.projecao === true;
+}
+
+// Descrição sem o "X/Y" da parcela, para reconhecer a mesma compra em faturas diferentes
+function descricaoBaseParcela(descricao) {
+  return normalizarTextoBusca(String(descricao || '').replace(REGEX_PARCELA, '$1'))
+    .replace(/\s+/g, ' ');
+}
+
+// Troca o "X/Y" da descrição pelo número da parcela projetada, mantendo o formato (ex.: "02/10" -> "03/10")
+function descricaoComParcela(descricao, parcela, total) {
+  const texto = String(descricao || '');
+  if (REGEX_PARCELA.test(texto)) {
+    return texto.replace(REGEX_PARCELA, (_m, antes, atual, tot) =>
+      `${antes}${String(parcela).padStart(atual.length, '0')}/${tot}`);
+  }
+  return `${texto} ${String(parcela).padStart(2, '0')}/${String(total).padStart(2, '0')}`.trim();
+}
+
+// Identifica a compra: descrição sem parcela + total de parcelas + fatura da 1ª parcela.
+// Retorna null para lançamentos que não geram projeção (à vista, DÉBITO, dados incompletos).
+function chaveSerieParcelada(linha) {
+  if (!linha.parcelado) return null;
+  const atual = Number(linha.parcela_atual);
+  const total = Number(linha.total_parcelas);
+  if (!Number.isInteger(atual) || !Number.isInteger(total) || atual < 1 || total < 2 || atual > total) {
+    return null;
+  }
+  const chaveFatura = chaveDaFatura(linha.fatura);
+  if (!chaveFatura) return null;
+
+  const inicio = deslocarChaveMes(chaveFatura, -(atual - 1));
+  return `${descricaoBaseParcela(linha.descricao)}|${total}|${inicio}`;
+}
+
+// Calcula todas as projeções que deveriam existir, agrupadas por "série|parcela"
+function calcularProjecoesEsperadas(dados) {
+  const series = new Map();
+
+  dados.forEach(linha => {
+    if (ehProjecao(linha)) return;
+    const chave = chaveSerieParcelada(linha);
+    if (!chave) return;
+
+    const atual = Number(linha.parcela_atual);
+    const serie = series.get(chave);
+    if (!serie || atual > serie.maiorParcela) {
+      series.set(chave, { maiorParcela: atual, modelos: [linha] });
+    } else if (atual === serie.maiorParcela) {
+      // Compras idênticas na mesma fatura (mesma loja, valor e parcelamento): uma projeção para cada.
+      serie.modelos.push(linha);
+    }
+  });
+
+  const esperadas = new Map();
+  series.forEach(({ maiorParcela, modelos }, chave) => {
+    modelos.sort((a, b) => Number(a.valor) - Number(b.valor) || Number(a.id || 0) - Number(b.id || 0));
+
+    modelos.forEach(modelo => {
+      const total = Number(modelo.total_parcelas);
+      const chaveFatura = chaveDaFatura(modelo.fatura);
+
+      for (let parcela = maiorParcela + 1; parcela <= total; parcela++) {
+        const grupo = `${chave}|${parcela}`;
+        if (!esperadas.has(grupo)) esperadas.set(grupo, []);
+        esperadas.get(grupo).push({
+          data: normalizarDataISO(modelo.data),
+          fatura: rotuloDaChave(deslocarChaveMes(chaveFatura, parcela - maiorParcela)),
+          descricao: descricaoComParcela(modelo.descricao, parcela, total),
+          categoria: modelo.categoria || 'Outros',
+          valor: Number(modelo.valor || 0),
+          parcelado: true,
+          parcela_atual: parcela,
+          total_parcelas: total,
+          projecao: true
+        });
+      }
+    });
+  });
+
+  return esperadas;
+}
+
+function projecaoDesatualizada(existente, esperada) {
+  return ['data', 'fatura', 'descricao', 'categoria'].some(campo =>
+    String(campo === 'data' ? normalizarDataISO(existente.data) : existente[campo] ?? '') !== String(esperada[campo]))
+    || Number(existente.valor) !== esperada.valor;
+}
+
+// Compara as projeções gravadas com as esperadas e aplica as diferenças no banco.
+// Retorna true se algo foi alterado.
+async function sincronizarProjecoes(dados) {
+  const esperadas = calcularProjecoesEsperadas(dados);
+
+  const existentesPorGrupo = new Map();
+  const remover = [];
+  dados.filter(ehProjecao).forEach(linha => {
+    const chave = chaveSerieParcelada(linha);
+    if (!chave) {
+      remover.push(linha.id);
+      return;
+    }
+    const grupo = `${chave}|${Number(linha.parcela_atual)}`;
+    if (!existentesPorGrupo.has(grupo)) existentesPorGrupo.set(grupo, []);
+    existentesPorGrupo.get(grupo).push(linha);
+  });
+
+  const inserir = [];
+  const atualizar = [];
+
+  esperadas.forEach((lista, grupo) => {
+    const existentes = (existentesPorGrupo.get(grupo) || [])
+      .sort((a, b) => Number(a.valor) - Number(b.valor) || Number(a.id) - Number(b.id));
+    existentesPorGrupo.delete(grupo);
+
+    lista.forEach((esperada, i) => {
+      const existente = existentes[i];
+      if (!existente) {
+        inserir.push(esperada);
+      } else if (projecaoDesatualizada(existente, esperada)) {
+        atualizar.push({ id: existente.id, ...esperada });
+      }
+    });
+    existentes.slice(lista.length).forEach(linha => remover.push(linha.id));
+  });
+
+  // Grupos que não são mais esperados: a parcela real já chegou ou a origem sumiu
+  existentesPorGrupo.forEach(lista => lista.forEach(linha => remover.push(linha.id)));
+
+  if (remover.length > 0) {
+    const { error } = await supabaseClient.from('lancamentos').delete().in('id', remover);
+    if (error) throw error;
+  }
+  for (const { id, ...campos } of atualizar) {
+    const { error } = await supabaseClient.from('lancamentos').update(campos).eq('id', id);
+    if (error) throw error;
+  }
+  if (inserir.length > 0) {
+    const { error } = await supabaseClient.from('lancamentos').insert(inserir);
+    if (error) throw error;
   }
 
+  return remover.length + atualizar.length + inserir.length > 0;
+}
+
+async function buscarLancamentos() {
   const { data, error } = await supabaseClient
     .from('lancamentos')
     .select('*')
     .order('id', { ascending: false });
+  if (error) throw error;
+  return data || [];
+}
 
-  if (error) {
+// Evita duas sincronizações simultâneas (ex.: login e importação disparando ao mesmo tempo)
+let carregamentoEmAndamento = null;
+
+function carregarDadosDoBanco() {
+  if (!carregamentoEmAndamento) {
+    carregamentoEmAndamento = carregarESincronizar().finally(() => {
+      carregamentoEmAndamento = null;
+    });
+    return carregamentoEmAndamento;
+  }
+  // Já há um carregamento: roda outro em seguida para pegar alterações recentes.
+  return carregamentoEmAndamento.then(() => carregarDadosDoBanco());
+}
+
+async function carregarESincronizar() {
+  if (!supabaseClient || SUPABASE_URL === 'SUA_PROJECT_URL') {
+    return;
+  }
+
+  let data;
+  let avisoProjecao = '';
+  try {
+    data = await buscarLancamentos();
+
+    if (data.length > 0 && !('projecao' in data[0])) {
+      avisoProjecao = ' ⚠️ Projeção de parcelas desativada: crie a coluna "projecao" (supabase/projecao.sql).';
+    } else {
+      try {
+        if (await sincronizarProjecoes(data)) data = await buscarLancamentos();
+      } catch (erroProjecao) {
+        console.error('Erro ao projetar parcelas:', erroProjecao);
+        avisoProjecao = ` ⚠️ Erro ao projetar parcelas: ${erroProjecao.message || erroProjecao}`;
+      }
+    }
+  } catch (error) {
     console.error('Erro ao carregar dados do Supabase:', error);
     fileInfo.textContent = `❌ Erro ao buscar dados do banco: ${error.message}`;
     fileInfo.classList.remove('hidden');
     return;
   }
 
-  dadosFaturasAcumulados = data || [];
+  dadosFaturasAcumulados = data;
   if (dadosFaturasAcumulados.length > 0) {
     exibirDashboard();
-    fileInfo.textContent = `☁️ ${dadosFaturasAcumulados.length} lançamentos carregados do banco de dados.`;
+    const qtdProjecoes = dadosFaturasAcumulados.filter(ehProjecao).length;
+    const qtdReais = dadosFaturasAcumulados.length - qtdProjecoes;
+    fileInfo.textContent = `☁️ ${qtdReais} lançamentos carregados do banco de dados`
+      + (qtdProjecoes > 0 ? ` + ${qtdProjecoes} parcelas projetadas.` : '.')
+      + avisoProjecao;
     fileInfo.classList.remove('hidden');
   } else {
     summarySection.classList.add('hidden');
@@ -1487,7 +1695,7 @@ function exibirDashboard() {
   dadosFiltrados.forEach(linha => {
     const tr = document.createElement('tr');
 
-    if (linha.id === editandoId) {
+    if (linha.id === editandoId && !ehProjecao(linha)) {
       const isParcelado = Boolean(linha.parcelado);
       const parcelaAtualVal = isParcelado ? (linha.parcela_atual ?? '') : '';
       const totalParcelasVal = isParcelado ? (linha.total_parcelas ?? '') : '';
@@ -1541,26 +1749,31 @@ function exibirDashboard() {
         ? `${dataBR.slice(0, 5)}<span class="data-ano">${dataBR.slice(5)}</span>`
         : dataBR;
 
+      const projecao = ehProjecao(linha);
+      const acoes = projecao
+        ? '<span class="acoes-projecao" title="Gerada automaticamente a partir da última parcela lançada. É substituída quando a fatura real for importada.">Automática</span>'
+        : `<button type="button" class="btn-editar" title="Editar" aria-label="Editar" onclick="iniciarEdicao(${linha.id})">Editar</button>
+          <button type="button" class="btn-excluir" title="Excluir" aria-label="Excluir" onclick="excluirLancamento(${linha.id})">Excluir</button>`;
+
+      if (projecao) tr.classList.add('linha-projecao');
+
       tr.innerHTML = `
         <td class="col-fatura">${linha.fatura ?? '-'}</td>
         <td class="col-data">${dataExibicao}</td>
-        <td class="col-descricao">${linha.descricao ?? '-'}</td>
+        <td class="col-descricao">${projecao ? '<span class="tag-projecao">PROJEÇÃO</span> ' : ''}${linha.descricao ?? '-'}</td>
         <td class="col-categoria">${linha.categoria ?? 'Outros'}</td>
         <td class="col-valor${Number(linha.valor) < 0 ? ' valor-credito' : ''}">R$ ${formatarValorMoeda(linha.valor)}</td>
         <td class="col-parcelado">${linha.parcelado ? 'Sim' : 'Não'}</td>
         <td class="col-parcela-atual">${linha.parcela_atual ?? '-'}</td>
         <td class="col-total-parcelas">${linha.total_parcelas ?? '-'}</td>
-        <td class="col-acoes">
-          <button type="button" class="btn-editar" title="Editar" aria-label="Editar" onclick="iniciarEdicao(${linha.id})">Editar</button>
-          <button type="button" class="btn-excluir" title="Excluir" aria-label="Excluir" onclick="excluirLancamento(${linha.id})">Excluir</button>
-        </td>
+        <td class="col-acoes">${acoes}</td>
         <td class="col-parcela-resumo">${resumoParcela}</td>
       `;
     }
 
     tableBody.appendChild(tr);
 
-    if (linha.id === editandoId) {
+    if (linha.id === editandoId && !ehProjecao(linha)) {
       popularSelectCategorias(
         document.getElementById('editCategoria'),
         linha.categoria || 'Outros'
