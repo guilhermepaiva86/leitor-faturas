@@ -180,7 +180,8 @@ input[type="text"],
 input[type="number"],
 input[type="date"],
 input[type="search"],
-select {
+select,
+textarea {
   width: 100%;
   min-width: 0;
   padding: 9px 12px;
@@ -196,7 +197,8 @@ input[type="text"]:focus,
 input[type="number"]:focus,
 input[type="date"]:focus,
 input[type="search"]:focus,
-select:focus {
+select:focus,
+textarea:focus {
   outline: none;
   border-color: var(--primary);
   box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
@@ -525,13 +527,28 @@ tbody tr:hover {
 
 #dataTable input[type="text"],
 #dataTable input[type="number"],
-#dataTable input[type="date"] {
+#dataTable input[type="date"],
+#dataTable textarea {
   padding: 5px 6px;
   font-size: 0.8rem;
 }
 
+/* Descrição na edição: quebra linha e cresce com o texto para mostrá-lo completo */
+#dataTable textarea {
+  font-family: inherit;
+  line-height: 1.3;
+  resize: vertical;
+  field-sizing: content;
+  min-height: 2.2em;
+}
+
 .hidden {
   display: none !important;
+}
+
+/* Resumo "À Vista" / "Parcela X/Y": só aparece nos cards do mobile */
+#dataTable .col-parcela-resumo {
+  display: none;
 }
 
 /* Tablet */
@@ -614,32 +631,173 @@ tbody tr:hover {
     display: none;
   }
 
-  #dataTable tr {
+  /* Card compacto em 3 linhas:
+     1) Descrição ........................ Valor
+     2) Data · Fatura · Parcela        [Editar][Excluir]
+     3) Categoria */
+  #dataTable tbody tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 4px;
+    row-gap: 2px;
     background-color: var(--bg-subtle);
     border: 1px solid var(--border-light);
     border-radius: 8px;
-    padding: 10px 12px;
-    margin-bottom: 12px;
+    padding: 7px 10px;
+    margin-bottom: 6px;
   }
 
-  #dataTable td {
-    padding: 6px 2px;
-    border-bottom: 1px dashed var(--border-light);
-    font-size: 0.86rem;
+  /* Quebras de linha forçadas: após (descrição + valor) e antes da categoria */
+  #dataTable tbody tr:not(.linha-edicao)::after,
+  #dataTable tbody tr:not(.linha-edicao)::before {
+    content: '';
+    flex-basis: 100%;
+    height: 0;
   }
 
-  #dataTable td:last-child {
+  #dataTable tbody tr:not(.linha-edicao)::after { order: 3; }
+  #dataTable tbody tr:not(.linha-edicao)::before { order: 8; }
+
+  #dataTable tbody td {
+    width: auto !important;
+    padding: 0;
     border-bottom: none;
-    padding-top: 10px;
-    display: flex;
-    gap: 8px;
+    font-size: 0.78rem;
   }
 
-  #dataTable td:last-child button {
-    flex: 1;
+  #dataTable tbody tr:not(.linha-edicao) .col-descricao {
+    order: 1;
+    flex: 1 1 0;
+    min-width: 0;
+    font-size: 0.78rem;
+    font-style: italic;
+    color: var(--text-dark);
+    line-height: 1.25;
+    /* Uma linha só: o excesso vira "…" (o texto completo aparece na edição) */
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    overflow-wrap: normal;
+    word-break: normal;
+  }
+
+  #dataTable tbody tr:not(.linha-edicao) .col-valor {
+    order: 2;
+    flex: 0 0 auto;
+    font-size: 0.9rem;
+    font-weight: 700;
+    white-space: nowrap;
+    text-align: right !important;
+  }
+
+  #dataTable tbody tr:not(.linha-edicao) .col-valor.valor-credito {
+    color: #16a34a;
+  }
+
+  #dataTable tbody tr:not(.linha-edicao) .col-data { order: 4; }
+  #dataTable tbody tr:not(.linha-edicao) .col-fatura { order: 5; }
+  #dataTable tbody tr:not(.linha-edicao) .col-categoria { order: 9; }
+  #dataTable tbody tr:not(.linha-edicao) .col-parcela-resumo {
+    order: 6;
+    display: block;
+  }
+
+  #dataTable tbody tr:not(.linha-edicao) .col-data,
+  #dataTable tbody tr:not(.linha-edicao) .col-fatura,
+  #dataTable tbody tr:not(.linha-edicao) .col-categoria,
+  #dataTable tbody tr:not(.linha-edicao) .col-parcela-resumo {
+    color: var(--text-muted);
+    white-space: nowrap;
+  }
+
+  #dataTable tbody tr:not(.linha-edicao) .col-fatura::before,
+  #dataTable tbody tr:not(.linha-edicao) .col-parcela-resumo::before {
+    content: '·';
+    margin-right: 4px;
+  }
+
+  #dataTable tbody tr:not(.linha-edicao) .data-ano {
+    display: none;
+  }
+
+  /* Substituídas pelo resumo "À Vista" / "Parcela X/Y" */
+  #dataTable tbody tr:not(.linha-edicao) .col-parcelado,
+  #dataTable tbody tr:not(.linha-edicao) .col-parcela-atual,
+  #dataTable tbody tr:not(.linha-edicao) .col-total-parcelas {
+    display: none;
+  }
+
+  #dataTable tbody tr:not(.linha-edicao) .col-acoes {
+    order: 7;
+    margin-left: auto;
+    display: flex;
+    gap: 4px;
+  }
+
+  /* No card, Editar/Excluir viram ícones pequenos (texto oculto, mantido no aria-label) */
+  #dataTable tbody td.col-acoes button {
     margin: 0;
-    padding: 8px 10px;
-    font-size: 0.82rem;
+    width: 26px;
+    height: 24px;
+    padding: 0;
+    font-size: 0;
+    line-height: 24px;
+    text-align: center;
+    border-radius: 4px;
+  }
+
+  #dataTable tbody td.col-acoes button.btn-editar::before,
+  #dataTable tbody td.col-acoes button.btn-excluir::before {
+    font-size: 0.85rem;
+  }
+
+  #dataTable tbody td.col-acoes button.btn-editar::before { content: '✎'; }
+  #dataTable tbody td.col-acoes button.btn-excluir::before { content: '✕'; }
+
+  /* Card em modo de edição: grade de 2 colunas com rótulos */
+  #dataTable tbody tr.linha-edicao {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    padding: 10px;
+  }
+
+  #dataTable tbody tr.linha-edicao td {
+    width: 100% !important;
+  }
+
+  #dataTable tbody tr.linha-edicao td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 0.7rem;
+    color: var(--text-muted);
+    margin-bottom: 2px;
+  }
+
+  #dataTable tbody tr.linha-edicao .col-descricao,
+  #dataTable tbody tr.linha-edicao .col-acoes {
+    grid-column: 1 / -1;
+  }
+
+  #dataTable tbody tr.linha-edicao input,
+  #dataTable tbody tr.linha-edicao select {
+    width: 100%;
+  }
+
+  #dataTable tbody tr.linha-edicao .col-acoes {
+    display: flex;
+    gap: 6px;
+  }
+
+  #dataTable tbody tr.linha-edicao .col-acoes button {
+    flex: 1;
+    padding: 6px 10px;
+    font-size: 0.8rem;
+  }
+
+  #dataTable tbody td.tabela-vazia {
+    width: 100% !important;
   }
 }
 

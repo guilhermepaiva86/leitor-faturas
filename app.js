@@ -395,7 +395,44 @@ document.addEventListener('DOMContentLoaded', () => {
   if (formManual) {
     formManual.addEventListener('submit', inserirManualmente);
   }
+
+  // Máscara de moeda: delegada no document para cobrir também o input de edição da tabela,
+  // que é recriado a cada renderização.
+  document.addEventListener('input', (e) => {
+    if (e.target.matches('input.input-moeda')) aplicarMascaraMoeda(e.target);
+  });
 });
+
+// --- MÁSCARA DE MOEDA (R$) ---
+
+// Formata um número no padrão brasileiro: 1234.5 -> "1.234,50" (negativos com "-" à frente)
+function formatarValorMoeda(valor) {
+  const num = Number(valor || 0);
+  const texto = Math.abs(num).toLocaleString('pt-BR', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  });
+  return num < 0 ? `-${texto}` : texto;
+}
+
+// Formata enquanto o usuário digita: os dígitos entram pela direita como centavos
+// (1 -> 0,01; 12 -> 0,12; 123 -> 1,23; 123456 -> 1.234,56). Um "-" em qualquer
+// posição torna o valor negativo (créditos/estornos); digitar "-" de novo remove o sinal.
+function aplicarMascaraMoeda(input) {
+  const bruto = input.value;
+  const qtdSinais = (bruto.match(/-/g) || []).length;
+  const negativo = qtdSinais % 2 === 1;
+  const digitos = bruto.replace(/\D/g, '').replace(/^0+/, '');
+
+  if (!digitos) {
+    input.value = negativo ? '-' : '';
+    return;
+  }
+
+  const centavos = parseInt(digitos.slice(-15), 10); // limita para não perder precisão
+  input.value = formatarValorMoeda((negativo ? -centavos : centavos) / 100);
+  input.setSelectionRange(input.value.length, input.value.length);
+}
 
 // --- AUTENTICAÇÃO (MAGIC LINK) ---
 // A proteção real dos dados é feita pelo RLS no Supabase (ver supabase/rls.sql);
@@ -1209,7 +1246,8 @@ async function inserirManualmente(event) {
     const faturaFormatada = formatarMesAnoFatura(document.getElementById('manualFatura').value);
     const descricao = document.getElementById('manualDescricao').value.trim();
     const categoria = document.getElementById('manualCategoria').value.trim() || 'Outros';
-    const valor = parseFloat(document.getElementById('manualValor').value);
+    const valorTexto = document.getElementById('manualValor').value.trim();
+    const valor = /\d/.test(valorTexto) ? parseValorBRL(valorTexto) : NaN;
     const parcelado = document.getElementById('manualParcelado').value === 'true';
 
     if (!faturaFormatada) {
@@ -1278,9 +1316,10 @@ async function salvarEdicao(id) {
   try {
     const faturaFormatada = formatarMesAnoFatura(document.getElementById('editFatura').value);
     const dataISO = normalizarDataISO(document.getElementById('editData').value);
-    const descricao = document.getElementById('editDescricao').value.trim();
+    const descricao = document.getElementById('editDescricao').value.replace(/\s+/g, ' ').trim();
     const categoria = document.getElementById('editCategoria').value.trim() || 'Outros';
-    const valor = parseFloat(document.getElementById('editValor').value);
+    const valorTexto = document.getElementById('editValor').value.trim();
+    const valor = /\d/.test(valorTexto) ? parseValorBRL(valorTexto) : NaN;
     const parcelado = document.getElementById('editParcelado').value === 'true';
 
     if (!faturaFormatada) {
@@ -1454,18 +1493,18 @@ function exibirDashboard() {
       const totalParcelasVal = isParcelado ? (linha.total_parcelas ?? '') : '';
 
       tr.innerHTML = `
-        <td><input type="text" id="editFatura" value="${linha.fatura ?? ''}" required></td>
-        <td><input type="date" id="editData" value="${normalizarDataISO(linha.data)}" required></td>
-        <td><input type="text" id="editDescricao" value="${linha.descricao ?? ''}" required></td>
-        <td><select id="editCategoria"></select></td>
-        <td><input type="number" step="0.01" id="editValor" value="${Number(linha.valor || 0)}" required></td>
-        <td>
+        <td class="col-fatura" data-label="Fatura"><input type="text" id="editFatura" value="${linha.fatura ?? ''}" required></td>
+        <td class="col-data" data-label="Data"><input type="date" id="editData" value="${normalizarDataISO(linha.data)}" required></td>
+        <td class="col-descricao" data-label="Descrição"><textarea id="editDescricao" rows="2" required>${linha.descricao ?? ''}</textarea></td>
+        <td class="col-categoria" data-label="Categoria"><select id="editCategoria"></select></td>
+        <td class="col-valor" data-label="Valor (R$)"><input type="text" inputmode="decimal" class="input-moeda" id="editValor" value="${formatarValorMoeda(linha.valor)}" required></td>
+        <td class="col-parcelado" data-label="Parcelado">
           <select id="editParcelado" onchange="alternarCamposEdicaoParcela()">
             <option value="false" ${!isParcelado ? 'selected' : ''}>Não</option>
             <option value="true" ${isParcelado ? 'selected' : ''}>Sim</option>
           </select>
         </td>
-        <td>
+        <td class="col-parcela-atual" data-label="Parcela atual">
           <input
             type="number"
             min="1"
@@ -1475,7 +1514,7 @@ function exibirDashboard() {
             ${!isParcelado ? 'disabled' : 'required'}
           >
         </td>
-        <td>
+        <td class="col-total-parcelas" data-label="Total de parcelas">
           <input
             type="number"
             min="1"
@@ -1485,25 +1524,37 @@ function exibirDashboard() {
             ${!isParcelado ? 'disabled' : 'required'}
           >
         </td>
-        <td>
+        <td class="col-acoes">
           <button type="button" onclick="salvarEdicao(${linha.id})">Salvar</button>
           <button type="button" onclick="cancelarEdicao()">Cancelar</button>
         </td>
       `;
+      tr.classList.add('linha-edicao');
     } else {
+      const resumoParcela = linha.parcelado
+        ? `Parcela ${linha.parcela_atual ?? '?'}/${linha.total_parcelas ?? '?'}`
+        : 'À Vista';
+
+      // "dd/mm/aaaa" com o ano em um span, que o card do mobile oculta (a fatura já mostra o ano)
+      const dataBR = formatarDataBR(linha.data) || linha.data || '-';
+      const dataExibicao = /^\d{2}\/\d{2}\/\d{4}$/.test(dataBR)
+        ? `${dataBR.slice(0, 5)}<span class="data-ano">${dataBR.slice(5)}</span>`
+        : dataBR;
+
       tr.innerHTML = `
-        <td>${linha.fatura ?? '-'}</td>
-        <td>${formatarDataBR(linha.data) || linha.data || '-'}</td>
-        <td>${linha.descricao ?? '-'}</td>
-        <td>${linha.categoria ?? 'Outros'}</td>
-        <td>R$ ${Number(linha.valor || 0).toFixed(2)}</td>
-        <td>${linha.parcelado ? 'Sim' : 'Não'}</td>
-        <td>${linha.parcela_atual ?? '-'}</td>
-        <td>${linha.total_parcelas ?? '-'}</td>
-        <td>
-          <button type="button" onclick="iniciarEdicao(${linha.id})">Editar</button>
-          <button type="button" onclick="excluirLancamento(${linha.id})">Excluir</button>
+        <td class="col-fatura">${linha.fatura ?? '-'}</td>
+        <td class="col-data">${dataExibicao}</td>
+        <td class="col-descricao">${linha.descricao ?? '-'}</td>
+        <td class="col-categoria">${linha.categoria ?? 'Outros'}</td>
+        <td class="col-valor${Number(linha.valor) < 0 ? ' valor-credito' : ''}">R$ ${formatarValorMoeda(linha.valor)}</td>
+        <td class="col-parcelado">${linha.parcelado ? 'Sim' : 'Não'}</td>
+        <td class="col-parcela-atual">${linha.parcela_atual ?? '-'}</td>
+        <td class="col-total-parcelas">${linha.total_parcelas ?? '-'}</td>
+        <td class="col-acoes">
+          <button type="button" class="btn-editar" title="Editar" aria-label="Editar" onclick="iniciarEdicao(${linha.id})">Editar</button>
+          <button type="button" class="btn-excluir" title="Excluir" aria-label="Excluir" onclick="excluirLancamento(${linha.id})">Excluir</button>
         </td>
+        <td class="col-parcela-resumo">${resumoParcela}</td>
       `;
     }
 
