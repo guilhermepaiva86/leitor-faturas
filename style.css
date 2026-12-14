@@ -276,82 +276,6 @@ textarea:focus {
   color: #475569;
 }
 
-.segmentado {
-  display: inline-flex;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  overflow: hidden;
-}
-
-.segmentado label {
-  margin: 0;
-  padding: 7px 14px;
-  font-size: 0.85rem;
-  font-weight: 600;
-  color: var(--text-muted);
-  cursor: pointer;
-}
-
-.segmentado label + label {
-  border-left: 1px solid var(--border);
-}
-
-.segmentado input {
-  position: absolute;
-  opacity: 0;
-  pointer-events: none;
-}
-
-.segmentado label:has(input:checked) {
-  background-color: var(--primary);
-  color: #ffffff;
-}
-
-.segmentado label:has(input:focus-visible) {
-  box-shadow: inset 0 0 0 2px var(--primary-hover);
-}
-
-.check-inline {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-button.chip {
-  padding: 6px 12px;
-  background-color: var(--bg-surface);
-  color: var(--text-muted);
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  font-size: 0.82rem;
-  font-weight: 600;
-}
-
-button.chip:hover {
-  background-color: var(--bg-subtle);
-  border-color: var(--primary);
-  color: var(--primary);
-}
-
-button.chip.ativo {
-  background-color: var(--primary);
-  border-color: var(--primary);
-  color: #ffffff;
-}
-
-button.chip.ativo:hover {
-  background-color: var(--primary-hover);
-}
-
 button.btn-link {
   padding: 4px 6px;
   background: none;
@@ -366,7 +290,6 @@ button.btn-link:hover {
   text-decoration: underline;
 }
 
-.filtros-personalizado .campo,
 .filtros-campos .campo {
   display: flex;
   flex-direction: column;
@@ -606,9 +529,22 @@ tbody tr:hover {
   }
 
   .summary-section {
-    flex-direction: column;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 12px;
     margin-top: 16px;
+  }
+
+  .summary-section .card {
+    padding: 12px;
+  }
+
+  .summary-section .card:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+
+  .summary-section .card p {
+    font-size: 1.25rem;
   }
 
   .table-wrapper {
@@ -840,9 +776,11 @@ tbody tr:hover {
     height: 260px;
   }
 }
-#kpiMaiorCategoria {
-  font-size: 1.2rem;
-  line-height: 1.9rem;
+.card-legenda {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.75rem;
+  color: var(--text-muted);
 }
 
 /* Autenticação */
@@ -948,4 +886,114 @@ tbody tr:hover {
   font-size: 0.8rem;
   color: var(--text-muted);
   cursor: help;
+}
+
+/* Droplist de categorias (multisseleção) */
+.campo-rotulo {
+  display: block;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #475569;
+  margin-bottom: 6px;
+}
+
+.dropdown {
+  position: relative;
+}
+
+.dropdown > summary {
+  list-style: none;
+  padding: 9px 32px 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 0.9rem;
+  color: var(--text-main);
+  background-color: #ffffff;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  position: relative;
+}
+
+.dropdown > summary::-webkit-details-marker {
+  display: none;
+}
+
+.dropdown > summary::after {
+  content: '▾';
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-muted);
+}
+
+.dropdown[open] > summary,
+.dropdown > summary:focus-visible {
+  border-color: var(--primary);
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+}
+
+.dropdown-painel {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 100%;
+  width: max-content;
+  max-width: 90vw;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+  padding: 8px;
+}
+
+.dropdown-acoes {
+  display: flex;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--border-light);
+  padding-bottom: 6px;
+  margin-bottom: 6px;
+}
+
+.dropdown-lista {
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+label.dropdown-opcao {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 4px;
+  font-size: 0.88rem;
+  font-weight: 500;
+  color: var(--text-main);
+  cursor: pointer;
+}
+
+label.dropdown-opcao:hover {
+  background: var(--bg-subtle);
+}
+
+/* Gráfico mensal (largura total, abaixo dos gráficos por categoria) */
+.chart-mensal {
+  margin-top: 16px;
+}
+
+@media (max-width: 768px) {
+  .filtros-campos .campo,
+  .filtros-campos .campo-busca {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .dropdown-painel {
+    width: 100%;
+  }
 }

@@ -2,6 +2,7 @@ let dadosFaturasAcumulados = [];
 let editandoId = null;
 let chartBarrasInstance = null;
 let chartPizzaInstance = null;
+let chartMensalInstance = null;
 const chartsSection = document.getElementById('chartsSection');
 
 const SUPABASE_URL = 'https://nloaqtmynecdrnapvowp.supabase.co';
@@ -21,43 +22,13 @@ const entradaSection = document.getElementById('entradaSection');
 
 // --- FILTROS DE VISUALIZAÇÃO ---
 const CHAVE_STORAGE_FILTROS = 'leitorFaturas.filtros';
-
-const PRESETS_POR_BASE = {
-  fatura: [
-    { id: 'ultima', rotulo: 'Última fatura' },
-    { id: 'u3', rotulo: 'Últimas 3' },
-    { id: 'u6', rotulo: 'Últimas 6' },
-    { id: 'u12', rotulo: 'Últimas 12' },
-    { id: 'ano', rotulo: 'Este ano' },
-    { id: 'tudo', rotulo: 'Tudo' },
-    { id: 'proximas', rotulo: 'Próximas faturas' },
-    { id: 'personalizado', rotulo: 'Personalizado' }
-  ],
-  data: [
-    { id: 'd30', rotulo: 'Últimos 30 dias' },
-    { id: 'd90', rotulo: 'Últimos 90 dias' },
-    { id: 'ano', rotulo: 'Este ano' },
-    { id: 'd365', rotulo: 'Último ano' },
-    { id: 'tudo', rotulo: 'Tudo' },
-    { id: 'personalizado', rotulo: 'Personalizado' }
-  ]
-};
-
-const PRESET_PADRAO = { fatura: 'ultima', data: 'd30' };
+const MESES_HISTORICO = 12; // inclui a última fatura real
+const MESES_FUTUROS = 12;
 
 function criarFiltrosPadrao() {
   return {
-    base: 'fatura',
-    preset: PRESET_PADRAO.fatura,
-    incluirDebito: true,
-    faturaDe: '',
-    faturaAte: '',
-    dataDe: '',
-    dataAte: '',
+    fatura: '', // "AAAA-MM"; '' = última fatura real
     categorias: null, // null = todas; array = somente as selecionadas
-    tipo: 'todos',
-    parcelado: 'todos',
-    projecoes: 'incluir', // incluir | ocultar | somente
     busca: ''
   };
 }
@@ -70,16 +41,11 @@ function carregarFiltrosSalvos() {
     const salvo = JSON.parse(window.localStorage.getItem(CHAVE_STORAGE_FILTROS) || 'null');
     if (!salvo || typeof salvo !== 'object') return padrao;
 
-    const f = { ...padrao, ...salvo };
-    if (!PRESETS_POR_BASE[f.base]) f.base = padrao.base;
-    if (!PRESETS_POR_BASE[f.base].some(p => p.id === f.preset)) f.preset = PRESET_PADRAO[f.base];
-    if (f.categorias !== null && !Array.isArray(f.categorias)) f.categorias = null;
-    if (!['todos', 'gastos', 'creditos'].includes(f.tipo)) f.tipo = 'todos';
-    if (!['todos', 'sim', 'nao'].includes(f.parcelado)) f.parcelado = 'todos';
-    if (!['incluir', 'ocultar', 'somente'].includes(f.projecoes)) f.projecoes = 'incluir';
-    f.incluirDebito = f.incluirDebito !== false;
-    f.busca = String(f.busca || '');
-    return f;
+    return {
+      fatura: /^\d{4}-\d{2}$/.test(salvo.fatura) ? salvo.fatura : '',
+      categorias: Array.isArray(salvo.categorias) ? salvo.categorias : null,
+      busca: String(salvo.busca || '')
+    };
   } catch {
     return padrao;
   }
@@ -111,11 +77,15 @@ function deslocarChaveMes(chave, deltaMeses) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 }
 
+function chaveMesAtual() {
+  return formatarDataISO(new Date()).slice(0, 7);
+}
+
 function ehDebito(linha) {
   return /^d[eé]bito$/i.test(String(linha.fatura || '').trim());
 }
 
-// Mês de competência na base Fatura: a própria fatura; para DÉBITO, o mês da data da compra.
+// Mês de competência: a própria fatura; para DÉBITO, o mês da data da compra.
 function competenciaDaLinha(linha) {
   if (ehDebito(linha)) return normalizarDataISO(linha.data).slice(0, 7);
   return chaveDaFatura(linha.fatura);
@@ -132,40 +102,23 @@ function listarChavesFaturas(dados, apenasReais = false) {
   return [...chaves].sort();
 }
 
-function subtrairDiasISO(dias) {
-  const d = new Date();
-  d.setDate(d.getDate() - dias);
-  return formatarDataISO(d);
+function ultimaFaturaReal(dados) {
+  const chaves = listarChavesFaturas(dados, true);
+  return chaves[chaves.length - 1] || chaveMesAtual();
 }
 
-// Converte o preset escolhido em um intervalo { de, ate } (limites vazios = abertos)
-function calcularIntervalo(f, dados) {
-  if (f.base === 'fatura') {
-    // "Última fatura" é a última fatura real, não a última com parcelas projetadas.
-    const chaves = listarChavesFaturas(dados, true);
-    const ultima = chaves[chaves.length - 1] || '';
-    const anoAtual = new Date().getFullYear();
+// Meses oferecidos no seletor e no gráfico mensal: as 12 últimas faturas (até a
+// última real) e as 12 seguintes, em ordem cronológica.
+function listarMesesDoPeriodo(dados) {
+  const ultima = ultimaFaturaReal(dados);
+  return Array.from({ length: MESES_HISTORICO + MESES_FUTUROS }, (_, i) =>
+    deslocarChaveMes(ultima, i - (MESES_HISTORICO - 1)));
+}
 
-    switch (f.preset) {
-      case 'ultima': return { de: ultima, ate: ultima };
-      case 'u3': return ultima ? { de: deslocarChaveMes(ultima, -2), ate: ultima } : { de: '', ate: '' };
-      case 'u6': return ultima ? { de: deslocarChaveMes(ultima, -5), ate: ultima } : { de: '', ate: '' };
-      case 'u12': return ultima ? { de: deslocarChaveMes(ultima, -11), ate: ultima } : { de: '', ate: '' };
-      case 'ano': return { de: `${anoAtual}-01`, ate: `${anoAtual}-12` };
-      case 'proximas': return ultima ? { de: deslocarChaveMes(ultima, 1), ate: '' } : { de: '', ate: '' };
-      case 'personalizado': return { de: f.faturaDe, ate: f.faturaAte };
-      default: return { de: '', ate: '' };
-    }
-  }
-
-  switch (f.preset) {
-    case 'd30': return { de: subtrairDiasISO(30), ate: '' };
-    case 'd90': return { de: subtrairDiasISO(90), ate: '' };
-    case 'd365': return { de: subtrairDiasISO(365), ate: '' };
-    case 'ano': return { de: `${new Date().getFullYear()}-01-01`, ate: '' };
-    case 'personalizado': return { de: f.dataDe, ate: f.dataAte };
-    default: return { de: '', ate: '' };
-  }
+function faturaSelecionada(dados) {
+  return listarMesesDoPeriodo(dados).includes(filtros.fatura)
+    ? filtros.fatura
+    : ultimaFaturaReal(dados);
 }
 
 function normalizarTextoBusca(texto) {
@@ -176,45 +129,22 @@ function normalizarTextoBusca(texto) {
     .trim();
 }
 
-function aplicarFiltros(dados, f) {
-  const { de, ate } = calcularIntervalo(f, dados);
+// Categorias e busca (valem para tudo: tabela, indicadores e gráficos)
+function filtrarCategoriaEBusca(dados, f) {
   const categoriasSelecionadas = Array.isArray(f.categorias) ? new Set(f.categorias) : null;
   const busca = normalizarTextoBusca(f.busca);
 
   return dados.filter(linha => {
-    if (f.projecoes === 'ocultar' && ehProjecao(linha)) return false;
-    if (f.projecoes === 'somente' && !ehProjecao(linha)) return false;
-
-    if (f.base === 'fatura') {
-      if (!f.incluirDebito && ehDebito(linha)) return false;
-      if (de || ate) {
-        const competencia = competenciaDaLinha(linha);
-        if (!competencia) return false;
-        if (de && competencia < de) return false;
-        if (ate && competencia > ate) return false;
-      }
-    } else if (de || ate) {
-      const dataISO = normalizarDataISO(linha.data);
-      if (!dataISO) return false;
-      if (de && dataISO < de) return false;
-      if (ate && dataISO > ate) return false;
-    }
-
     if (categoriasSelecionadas && !categoriasSelecionadas.has((linha.categoria || 'Outros').trim())) {
       return false;
     }
-
-    const valor = Number(linha.valor || 0);
-    if (f.tipo === 'gastos' && valor <= 0) return false;
-    if (f.tipo === 'creditos' && valor >= 0) return false;
-
-    if (f.parcelado === 'sim' && !linha.parcelado) return false;
-    if (f.parcelado === 'nao' && linha.parcelado) return false;
-
     if (busca && !normalizarTextoBusca(linha.descricao).includes(busca)) return false;
-
     return true;
   });
+}
+
+function filtrarPorFatura(dados, chaveFatura) {
+  return dados.filter(linha => competenciaDaLinha(linha) === chaveFatura);
 }
 
 function listarCategoriasParaFiltro(dados) {
@@ -251,155 +181,161 @@ function alternarCategoriaFiltro(categoria, todasCategorias) {
   atualizarFiltros({ categorias: todasMarcadas ? null : todasCategorias.filter(cat => selecionadas.has(cat)) });
 }
 
-function preencherSelectFaturas(selectEl, chaves, valorAtual, rotuloVazio) {
+function preencherSelectFatura(selectEl, meses, selecionada, ultimaReal) {
   selectEl.innerHTML = '';
-  const vazio = document.createElement('option');
-  vazio.value = '';
-  vazio.textContent = rotuloVazio;
-  selectEl.appendChild(vazio);
+  const grupos = [
+    { rotulo: `Últimas ${MESES_HISTORICO}`, meses: meses.filter(m => m <= ultimaReal).reverse() },
+    { rotulo: `Próximas ${MESES_FUTUROS} (com projeções)`, meses: meses.filter(m => m > ultimaReal) }
+  ];
 
-  [...chaves].reverse().forEach(chave => {
-    const option = document.createElement('option');
-    option.value = chave;
-    option.textContent = rotuloDaChave(chave);
-    selectEl.appendChild(option);
+  grupos.forEach(grupo => {
+    const optgroup = document.createElement('optgroup');
+    optgroup.label = grupo.rotulo;
+    grupo.meses.forEach(chave => {
+      const option = document.createElement('option');
+      option.value = chave;
+      option.textContent = chave === ultimaReal ? `${rotuloDaChave(chave)} (última)` : rotuloDaChave(chave);
+      optgroup.appendChild(option);
+    });
+    selectEl.appendChild(optgroup);
   });
 
-  selectEl.value = chaves.includes(valorAtual) ? valorAtual : '';
+  selectEl.value = selecionada;
 }
 
 // Sincroniza os controles da barra de filtros com o estado atual
-function renderizarFiltros(totalGeral, totalFiltrado) {
-  document.querySelectorAll('input[name="filtroBase"]').forEach(radio => {
-    radio.checked = radio.value === filtros.base;
-  });
-
-  document.getElementById('filtroDebitoWrap').classList.toggle('hidden', filtros.base !== 'fatura');
-  document.getElementById('filtroIncluirDebito').checked = filtros.incluirDebito;
-
-  const presetsEl = document.getElementById('filtroPresets');
-  presetsEl.innerHTML = '';
-  PRESETS_POR_BASE[filtros.base].forEach(preset => {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `chip${preset.id === filtros.preset ? ' ativo' : ''}`;
-    btn.textContent = preset.rotulo;
-    btn.setAttribute('aria-pressed', String(preset.id === filtros.preset));
-    btn.addEventListener('click', () => atualizarFiltros({ preset: preset.id }));
-    presetsEl.appendChild(btn);
-  });
-
-  const personalizado = filtros.preset === 'personalizado';
-  const blocoPersonalizado = document.getElementById('filtroPersonalizado');
-  blocoPersonalizado.classList.toggle('hidden', !personalizado);
-  blocoPersonalizado.querySelectorAll('[data-base]').forEach(campo => {
-    campo.classList.toggle('hidden', campo.dataset.base !== filtros.base);
-  });
-
-  if (personalizado && filtros.base === 'fatura') {
-    const chaves = listarChavesFaturas(dadosFaturasAcumulados);
-    preencherSelectFaturas(document.getElementById('filtroFaturaDe'), chaves, filtros.faturaDe, 'Mais antiga');
-    preencherSelectFaturas(document.getElementById('filtroFaturaAte'), chaves, filtros.faturaAte, 'Mais recente');
-  }
-  document.getElementById('filtroDataDe').value = filtros.dataDe;
-  document.getElementById('filtroDataAte').value = filtros.dataAte;
+function renderizarFiltros(chaveFatura, totalNaFatura, totalFiltrado) {
+  const ultimaReal = ultimaFaturaReal(dadosFaturasAcumulados);
+  preencherSelectFatura(
+    document.getElementById('filtroFatura'),
+    listarMesesDoPeriodo(dadosFaturasAcumulados),
+    chaveFatura,
+    ultimaReal
+  );
 
   const todasCategorias = listarCategoriasParaFiltro(dadosFaturasAcumulados);
   const selecionadas = new Set(filtros.categorias ?? todasCategorias);
   const categoriasEl = document.getElementById('filtroCategorias');
   categoriasEl.innerHTML = '';
   todasCategorias.forEach(cat => {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `chip${selecionadas.has(cat) ? ' ativo' : ''}`;
-    btn.textContent = cat;
-    btn.setAttribute('aria-pressed', String(selecionadas.has(cat)));
-    btn.addEventListener('click', () => alternarCategoriaFiltro(cat, todasCategorias));
-    categoriasEl.appendChild(btn);
+    const label = document.createElement('label');
+    label.className = 'dropdown-opcao';
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.checked = selecionadas.has(cat);
+    checkbox.addEventListener('change', () => alternarCategoriaFiltro(cat, todasCategorias));
+    label.append(checkbox, ` ${cat}`);
+    categoriasEl.appendChild(label);
   });
 
-  document.getElementById('filtroTipo').value = filtros.tipo;
-  document.getElementById('filtroParcelado').value = filtros.parcelado;
-  document.getElementById('filtroProjecoes').value = filtros.projecoes;
+  const qtdSelecionadas = todasCategorias.filter(cat => selecionadas.has(cat)).length;
+  document.getElementById('filtroCategoriasResumo').textContent =
+    qtdSelecionadas === todasCategorias.length ? 'Todas'
+      : qtdSelecionadas === 0 ? 'Nenhuma'
+        : qtdSelecionadas === 1 ? todasCategorias.find(cat => selecionadas.has(cat))
+          : `${qtdSelecionadas} selecionadas`;
 
   const buscaEl = document.getElementById('filtroBusca');
   if (buscaEl.value !== filtros.busca) buscaEl.value = filtros.busca;
 
   document.getElementById('filtroContador').textContent =
-    `Mostrando ${totalFiltrado} de ${totalGeral} lançamentos`;
+    `Mostrando ${totalFiltrado} de ${totalNaFatura} lançamentos da fatura ${rotuloDaChave(chaveFatura)}`;
 }
 
 // Liga os eventos dos controles fixos (uma vez só)
 function inicializarFiltros() {
-  document.querySelectorAll('input[name="filtroBase"]').forEach(radio => {
-    radio.addEventListener('change', () => {
-      if (radio.checked) atualizarFiltros({ base: radio.value, preset: PRESET_PADRAO[radio.value] });
+  document.getElementById('filtroFatura')
+    .addEventListener('change', (e) => {
+      const ultimaReal = ultimaFaturaReal(dadosFaturasAcumulados);
+      // A última fatura real fica como '' para acompanhar novas importações.
+      atualizarFiltros({ fatura: e.target.value === ultimaReal ? '' : e.target.value });
     });
-  });
-
-  document.getElementById('filtroIncluirDebito')
-    .addEventListener('change', (e) => atualizarFiltros({ incluirDebito: e.target.checked }));
-  document.getElementById('filtroFaturaDe')
-    .addEventListener('change', (e) => atualizarFiltros({ faturaDe: e.target.value }));
-  document.getElementById('filtroFaturaAte')
-    .addEventListener('change', (e) => atualizarFiltros({ faturaAte: e.target.value }));
-  document.getElementById('filtroDataDe')
-    .addEventListener('change', (e) => atualizarFiltros({ dataDe: normalizarDataISO(e.target.value) }));
-  document.getElementById('filtroDataAte')
-    .addEventListener('change', (e) => atualizarFiltros({ dataAte: normalizarDataISO(e.target.value) }));
   document.getElementById('filtroCategoriasTodas')
     .addEventListener('click', () => atualizarFiltros({ categorias: null }));
   document.getElementById('filtroCategoriasNenhuma')
     .addEventListener('click', () => atualizarFiltros({ categorias: [] }));
-  document.getElementById('filtroTipo')
-    .addEventListener('change', (e) => atualizarFiltros({ tipo: e.target.value }));
-  document.getElementById('filtroParcelado')
-    .addEventListener('change', (e) => atualizarFiltros({ parcelado: e.target.value }));
-  document.getElementById('filtroProjecoes')
-    .addEventListener('change', (e) => atualizarFiltros({ projecoes: e.target.value }));
   document.getElementById('filtroBusca')
     .addEventListener('input', (e) => atualizarFiltros({ busca: e.target.value }));
   document.getElementById('filtroLimpar')
     .addEventListener('click', () => atualizarFiltros(criarFiltrosPadrao()));
+
+  // Fecha o droplist de categorias ao clicar fora dele ou apertar Esc
+  const dropdown = document.getElementById('filtroCategoriasDropdown');
+  document.addEventListener('click', (e) => {
+    if (dropdown.open && !dropdown.contains(e.target)) dropdown.open = false;
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && dropdown.open) dropdown.open = false;
+  });
 }
 
 function formatarBRL(valor) {
   return Number(valor || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 }
 
-function atualizarIndicadores(dados) {
+// Média dos gastos por fatura nas últimas 12 faturas lançadas (até a última real).
+// Conta só os meses que têm lançamentos reais, para não diluir a média quando há
+// menos de 12 meses importados; projeções ficam de fora.
+function calcularMediaMensal(dadosSemPeriodo) {
+  const ultima = ultimaFaturaReal(dadosFaturasAcumulados);
+  const primeira = deslocarChaveMes(ultima, -(MESES_HISTORICO - 1));
+  const noPeriodo = (linha) => {
+    if (ehProjecao(linha)) return false;
+    const mes = competenciaDaLinha(linha);
+    return mes >= primeira && mes <= ultima;
+  };
+
+  // Meses com lançamentos, sem considerar categoria/busca (o divisor não muda com o filtro)
+  const mesesComDados = new Set(dadosFaturasAcumulados.filter(noPeriodo).map(competenciaDaLinha));
+  const total = dadosSemPeriodo
+    .filter(noPeriodo)
+    .reduce((acc, linha) => acc + Math.max(Number(linha.valor || 0), 0), 0);
+
+  return {
+    valor: mesesComDados.size > 0 ? total / mesesComDados.size : 0,
+    meses: mesesComDados.size
+  };
+}
+
+// dadosFatura: lançamentos da fatura selecionada; dadosSemPeriodo: todos, já filtrados
+// por categoria/busca (para os gastos do mês corrente).
+function atualizarIndicadores(dadosFatura, dadosSemPeriodo) {
   let totalGasto = 0;
   let totalCreditos = 0;
   let totalProjetado = 0;
-  const gastoPorCategoria = {};
 
-  dados.forEach(linha => {
+  dadosFatura.forEach(linha => {
     const valor = Number(linha.valor || 0);
     if (ehProjecao(linha)) totalProjetado += valor;
     if (valor > 0) {
       totalGasto += valor;
-      const cat = (linha.categoria || 'Outros').trim();
-      gastoPorCategoria[cat] = (gastoPorCategoria[cat] || 0) + valor;
     } else if (valor < 0) {
       totalCreditos += valor;
     }
   });
 
-  const [maiorCategoria, maiorValor] = Object.entries(gastoPorCategoria)
-    .sort((a, b) => b[1] - a[1])[0] || [];
+  // Gastos do mês: compras feitas no mês corrente (pela data da compra), em qualquer fatura.
+  const mesAtual = chaveMesAtual();
+  const gastosDoMes = dadosSemPeriodo
+    .filter(linha => !ehProjecao(linha) && normalizarDataISO(linha.data).slice(0, 7) === mesAtual)
+    .reduce((acc, linha) => acc + Math.max(Number(linha.valor || 0), 0), 0);
 
   document.getElementById('kpiTotalGasto').textContent = formatarBRL(totalGasto);
   document.getElementById('kpiCreditos').textContent = formatarBRL(totalCreditos);
-  document.getElementById('kpiQtdLancamentos').textContent = dados.length;
+  const media = calcularMediaMensal(dadosSemPeriodo);
+  document.getElementById('kpiMediaMensal').textContent = formatarBRL(media.valor);
+  document.getElementById('kpiMediaMensalLegenda').textContent = media.meses > 0
+    ? `últimas ${media.meses} ${media.meses === 1 ? 'fatura' : 'faturas'}, sem projeções`
+    : 'sem faturas lançadas';
   document.getElementById('kpiProjetado').textContent = formatarBRL(totalProjetado);
-  document.getElementById('kpiMaiorCategoria').textContent = maiorCategoria
-    ? `${maiorCategoria} · ${((maiorValor / totalGasto) * 100).toFixed(0)}%`
-    : '-';
+  document.getElementById('kpiGastosMes').textContent = formatarBRL(gastosDoMes);
+  document.getElementById('kpiGastosMesLegenda').textContent = `compras feitas em ${rotuloDaChave(mesAtual)}`;
 }
 
 document.addEventListener('DOMContentLoaded', () => {
   popularSelectCategorias(document.getElementById('manualCategoria'), 'Outros');
   alternarCamposManualParcela();
+  preencherFaturaPadraoManual();
   inicializarFiltros();
   inicializarAutenticacao();
 
@@ -416,6 +352,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // que é recriado a cada renderização.
   document.addEventListener('input', (e) => {
     if (e.target.matches('input.input-moeda')) aplicarMascaraMoeda(e.target);
+    if (e.target.matches('input.input-fatura')) aplicarMascaraFatura(e.target);
   });
 });
 
@@ -448,6 +385,33 @@ function aplicarMascaraMoeda(input) {
   const centavos = parseInt(digitos.slice(-15), 10); // limita para não perder precisão
   input.value = formatarValorMoeda((negativo ? -centavos : centavos) / 100);
   input.setSelectionRange(input.value.length, input.value.length);
+}
+
+// --- CAMPO FATURA (MM/AAAA) ---
+
+// Formata enquanto o usuário digita: só dígitos, com a barra inserida após o mês (112026 -> 11/2026)
+function aplicarMascaraFatura(input) {
+  const digitos = input.value.replace(/\D/g, '').slice(0, 6);
+  input.value = digitos.length > 2 ? `${digitos.slice(0, 2)}/${digitos.slice(2)}` : digitos;
+}
+
+// Aceita apenas "MM/AAAA" com mês válido (DÉBITO não é aceito na inclusão/edição)
+function validarFaturaDigitada(texto) {
+  const match = String(texto || '').trim().match(/^(\d{2})\/(\d{4})$/);
+  if (!match) return '';
+  const mes = Number(match[1]);
+  return mes >= 1 && mes <= 12 ? `${match[1]}/${match[2]}` : '';
+}
+
+// Sugere a última fatura importada no formulário manual, sem sobrescrever o que foi digitado
+function preencherFaturaPadraoManual() {
+  const input = document.getElementById('manualFatura');
+  if (!input) return;
+  // Atualiza se o campo está vazio ou ainda tem a sugestão anterior (não foi alterado à mão)
+  if (!input.value || input.value === input.dataset.sugestao) {
+    input.value = rotuloDaChave(ultimaFaturaReal(dadosFaturasAcumulados));
+    input.dataset.sugestao = input.value;
+  }
 }
 
 // --- AUTENTICAÇÃO (MAGIC LINK) ---
@@ -677,6 +641,110 @@ function atualizarGraficos(dados) {
       }
     });
   }
+}
+
+// Gastos por fatura: 12 últimas e 12 próximas, separando lançado de projetado.
+// Respeita categorias e busca; clicar numa barra seleciona a fatura no filtro.
+function atualizarGraficoMensal(dadosSemPeriodo, chaveSelecionada) {
+  const secao = document.getElementById('chartMensalSection');
+  const canvas = document.getElementById('graficoMensal');
+  if (!secao || !canvas || typeof Chart === 'undefined') return;
+
+  const meses = listarMesesDoPeriodo(dadosFaturasAcumulados);
+  const ultimaReal = ultimaFaturaReal(dadosFaturasAcumulados);
+  const lancado = Object.fromEntries(meses.map(m => [m, 0]));
+  const projetado = Object.fromEntries(meses.map(m => [m, 0]));
+
+  dadosSemPeriodo.forEach(linha => {
+    const valor = Number(linha.valor || 0);
+    if (valor <= 0) return; // mesmo critério do "Total gasto"
+    const mes = competenciaDaLinha(linha);
+    if (!(mes in lancado)) return;
+    if (ehProjecao(linha)) projetado[mes] += valor;
+    else lancado[mes] += valor;
+  });
+
+  const arred = v => Number(v.toFixed(2));
+  const labels = meses.map(rotuloDaChave);
+  const indiceSelecionado = meses.indexOf(chaveSelecionada);
+  const bordaSelecao = (ctx) => (ctx.dataIndex === indiceSelecionado ? 3 : 0);
+
+  secao.classList.remove('hidden');
+  if (chartMensalInstance) chartMensalInstance.destroy();
+
+  chartMensalInstance = new Chart(canvas, {
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [
+        {
+          label: 'Lançado',
+          data: meses.map(m => arred(lancado[m])),
+          backgroundColor: '#2563eb',
+          borderColor: '#0f172a',
+          borderWidth: bordaSelecao,
+          borderRadius: 4,
+          borderSkipped: false,
+          stack: 'total'
+        },
+        {
+          label: 'Projetado',
+          data: meses.map(m => arred(projetado[m])),
+          backgroundColor: '#60a5fa',
+          borderColor: (ctx) => (ctx.dataIndex === indiceSelecionado ? '#0f172a' : '#2563eb'),
+          borderWidth: (ctx) => (ctx.dataIndex === indiceSelecionado ? 3 : 1),
+          borderDash: [4, 3],
+          borderRadius: 4,
+          borderSkipped: false,
+          stack: 'total'
+        }
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      onClick: (_evt, elementos) => {
+        if (elementos.length === 0) return;
+        const mes = meses[elementos[0].index];
+        atualizarFiltros({ fatura: mes === ultimaReal ? '' : mes });
+      },
+      onHover: (evt, elementos) => {
+        if (evt.native) evt.native.target.style.cursor = elementos.length > 0 ? 'pointer' : 'default';
+      },
+      plugins: {
+        legend: {
+          position: 'bottom',
+          labels: { boxWidth: 12, padding: 12 }
+        },
+        tooltip: {
+          callbacks: {
+            title: (itens) => {
+              const mes = meses[itens[0].dataIndex];
+              return `Fatura ${rotuloDaChave(mes)}${mes > ultimaReal ? ' (futura)' : ''}`;
+            },
+            label: (ctx) => ` ${ctx.dataset.label}: ${formatarBRL(ctx.parsed.y)}`,
+            footer: (itens) => `Total: ${formatarBRL(itens.reduce((acc, i) => acc + Number(i.parsed.y || 0), 0))}`
+          }
+        }
+      },
+      scales: {
+        x: {
+          stacked: true,
+          grid: { display: false },
+          ticks: { maxRotation: 0, autoSkip: true }
+        },
+        y: {
+          stacked: true,
+          beginAtZero: true,
+          grid: { color: '#e2e8f0' },
+          ticks: {
+            callback: (val) => `R$ ${Number(val).toLocaleString('pt-BR')}`
+          }
+        }
+      }
+    }
+  });
 }
 
 // --- UPLOAD & DRAG AND DROP ---
@@ -1052,105 +1120,69 @@ function parseValorBRL(valorStr) {
   return negativo ? -Math.abs(arredondado) : arredondado;
 }
 
+// Regras de categorização automática, avaliadas em ordem: vale a primeira que casar.
+// Para criar uma categoria, basta incluir uma regra aqui: ela aparece nos filtros,
+// na inclusão manual e na edição.
+const REGRAS_CATEGORIAS = [
+  {
+    categoria: 'Transporte',
+    termos: ['UBER', '99APP', 'POSTO', 'COMBU', 'VELOE', 'ESTAPAR']
+  },
+  {
+    categoria: 'Alimentação',
+    termos: [
+      'SUPERMERCADO', 'HORTIFRUTI', 'ATACADISTA', 'CARNE', 'PADARIA', 'IFOOD', 'REST',
+      'LANCHONETE', 'ACAI', 'BURGER', 'MARKET', 'COMPRE BEM', 'PECORINO', 'CONSULADO',
+      'BOUTIQUE DE P'
+    ]
+  },
+  {
+    categoria: 'Refeições Especiais',
+    termos: ['OUTBACK']
+  },
+  {
+    categoria: 'Theo',
+    termos: ['PET']
+  },
+  {
+    categoria: 'Lazer',
+    termos: ['NETFLIX', 'SPOTIFY', 'YOUTUB', 'STEAM', 'CINEMA', 'DIVERSOES', 'PARQUE', 'AIRBNB']
+  },
+  {
+    categoria: 'Saúde',
+    termos: ['FARMA', 'DROGA', 'HOSPITAL', 'DERMATOLOGIA', 'VETERINAR', 'POLI PET']
+  },
+  {
+    categoria: 'Vestuário/Calçados',
+    termos: ['SHEIN', 'ZARA', 'RENNER', 'RIACHUELO', 'AREZZO', 'CEA']
+  },
+  {
+    categoria: 'Outras Compras',
+    termos: ['AMAZON', 'MERCADOLIVRE', 'SHOPEE', 'IPLACE', 'KALUNGA', 'APPLE.COM']
+  }
+];
+
+const CATEGORIA_PADRAO = 'Outros';
+
 function categorizarPorTexto(descricao) {
   const desc = String(descricao).toUpperCase();
-
-  if (
-    desc.includes('UBER') ||
-    desc.includes('99APP') ||
-    desc.includes('POSTO') ||
-    desc.includes('COMBU') ||
-    desc.includes('VELOE') ||
-    desc.includes('ESTAPAR')
-  ) return 'Transporte';
-
-  if (
-    desc.includes('SUPERMERCADO') ||
-    desc.includes('HORTIFRUTI') ||
-    desc.includes('ATACADISTA') ||
-    desc.includes('CARNE') ||
-    desc.includes('PADARIA') ||
-    desc.includes('IFOOD') ||
-    desc.includes('REST') ||
-    desc.includes('LANCHONETE') ||
-    desc.includes('ACAI') ||
-    desc.includes('BURGER') ||
-    desc.includes('MARKET') ||
-    desc.includes('COMPRE BEM') ||
-    desc.includes('PECORINO') ||
-    desc.includes('CONSULADO') ||
-    desc.includes('BOUTIQUE DE P')
-  ) return 'Alimentação';
-
-    if (
-    desc.includes('OUTBACK')
-  ) return 'Refeições Especiais';
-
-  if (
-    desc.includes('NETFLIX') ||
-    desc.includes('SPOTIFY') ||
-    desc.includes('YOUTUB') ||
-    desc.includes('STEAM') ||
-    desc.includes('CINEMA') ||
-    desc.includes('DIVERSOES') ||
-    desc.includes('PARQUE') ||
-    desc.includes('AIRBNB')
-  ) return 'Lazer';
-
-  if (
-    desc.includes('FARMA') ||
-    desc.includes('DROGA') ||
-    desc.includes('HOSPITAL') ||
-    desc.includes('DERMATOLOGIA') ||
-    desc.includes('VETERINAR') ||
-    desc.includes('POLI PET')
-  ) return 'Saúde';
-
-  if (
-    desc.includes('SHEIN') ||
-    desc.includes('ZARA') ||
-    desc.includes('RENNER') ||
-    desc.includes('RIACHUELO') ||
-    desc.includes('AREZZO') ||
-    desc.includes('CEA') 
-  ) return 'Vestuário/Calçados';
-
-  if (
-    desc.includes('AMAZON') ||
-    desc.includes('MERCADOLIVRE') ||
-    desc.includes('SHOPEE') ||
-    desc.includes('IPLACE') ||
-    desc.includes('KALUNGA') ||
-    desc.includes('APPLE.COM')
-  ) return 'Outras Compras';
-
-  return 'Outros';
+  const regra = REGRAS_CATEGORIAS.find(r => r.termos.some(termo => desc.includes(termo)));
+  return regra ? regra.categoria : CATEGORIA_PADRAO;
 }
 
+// Todas as categorias previstas no código (as das regras + "Outros")
 function obterCategoriasDisponiveis() {
-  const amostrasPorCategoria = [
-    'UBER',          // Transporte
-    'SUPERMERCADO',  // Alimentação
-    'OUTBACK',      // Refeições Especiais
-    'NETFLIX',       // Lazer
-    'FARMA',         // Saúde
-    'SHEIN',         // Vestuário/Calçados
-    'AMAZON',        // Outras Compras
-    ''               // Outros
-  ];
-
-  const categorias = amostrasPorCategoria.map(amostra => categorizarPorTexto(amostra));
-  if (!categorias.includes('Outros')) {
-    categorias.push('Outros');
-  }
-
-  return [...new Set(categorias)];
+  return [...new Set([...REGRAS_CATEGORIAS.map(r => r.categoria), CATEGORIA_PADRAO])];
 }
 
 function popularSelectCategorias(selectEl, categoriaSelecionada = 'Outros') {
   if (!selectEl) return;
 
   const categorias = obterCategoriasDisponiveis();
+  // Uma categoria antiga, que não existe mais nas regras, continua selecionável na edição.
+  if (categoriaSelecionada && !categorias.includes(categoriaSelecionada)) {
+    categorias.push(categoriaSelecionada);
+  }
   selectEl.innerHTML = '';
 
   categorias.forEach(cat => {
@@ -1259,7 +1291,7 @@ async function inserirManualmente(event) {
 
   try {
     const dataISO = normalizarDataISO(document.getElementById('manualData').value);
-    const faturaFormatada = formatarMesAnoFatura(document.getElementById('manualFatura').value);
+    const faturaFormatada = validarFaturaDigitada(document.getElementById('manualFatura').value);
     const descricao = document.getElementById('manualDescricao').value.trim();
     const categoria = document.getElementById('manualCategoria').value.trim() || 'Outros';
     const valorTexto = document.getElementById('manualValor').value.trim();
@@ -1267,7 +1299,7 @@ async function inserirManualmente(event) {
     const parcelado = document.getElementById('manualParcelado').value === 'true';
 
     if (!faturaFormatada) {
-      window.alert('Informe a fatura no formato MM/AAAA (ex.: 12/2026) ou DÉBITO.');
+      window.alert('Informe a fatura no formato MM/AAAA (ex.: 12/2026).');
       return;
     }
 
@@ -1330,7 +1362,7 @@ function cancelarEdicao() {
 
 async function salvarEdicao(id) {
   try {
-    const faturaFormatada = formatarMesAnoFatura(document.getElementById('editFatura').value);
+    const faturaFormatada = validarFaturaDigitada(document.getElementById('editFatura').value);
     const dataISO = normalizarDataISO(document.getElementById('editData').value);
     const descricao = document.getElementById('editDescricao').value.replace(/\s+/g, ' ').trim();
     const categoria = document.getElementById('editCategoria').value.trim() || 'Outros';
@@ -1339,7 +1371,7 @@ async function salvarEdicao(id) {
     const parcelado = document.getElementById('editParcelado').value === 'true';
 
     if (!faturaFormatada) {
-      window.alert('Informe a fatura no formato MM/AAAA ou DÉBITO.');
+      window.alert('Informe a fatura no formato MM/AAAA (ex.: 12/2026).');
       return;
     }
 
@@ -1624,18 +1656,21 @@ async function carregarESincronizar() {
   }
 
   dadosFaturasAcumulados = data;
+  preencherFaturaPadraoManual();
+
+  // Só há mensagem ao carregar quando algo deu errado na projeção.
+  if (avisoProjecao) {
+    fileInfo.textContent = avisoProjecao.trim();
+    fileInfo.classList.remove('hidden');
+  }
+
   if (dadosFaturasAcumulados.length > 0) {
     exibirDashboard();
-    const qtdProjecoes = dadosFaturasAcumulados.filter(ehProjecao).length;
-    const qtdReais = dadosFaturasAcumulados.length - qtdProjecoes;
-    fileInfo.textContent = `☁️ ${qtdReais} lançamentos carregados do banco de dados`
-      + (qtdProjecoes > 0 ? ` + ${qtdProjecoes} parcelas projetadas.` : '.')
-      + avisoProjecao;
-    fileInfo.classList.remove('hidden');
   } else {
     summarySection.classList.add('hidden');
     if (filtrosSection) filtrosSection.classList.add('hidden');
     if (chartsSection) chartsSection.classList.add('hidden');
+    document.getElementById('chartMensalSection')?.classList.add('hidden');
     tableSection.classList.add('hidden');
     if (entradaSection) entradaSection.open = true;
   }
@@ -1645,18 +1680,25 @@ async function carregarESincronizar() {
 function exibirDashboard() {
   if (!dadosFaturasAcumulados || dadosFaturasAcumulados.length === 0) return;
 
-  const dadosFiltrados = aplicarFiltros(dadosFaturasAcumulados, filtros)
+  const chaveFatura = faturaSelecionada(dadosFaturasAcumulados);
+  const dadosSemPeriodo = filtrarCategoriaEBusca(dadosFaturasAcumulados, filtros);
+  const dadosFiltrados = filtrarPorFatura(dadosSemPeriodo, chaveFatura)
     .sort((a, b) => {
       const porData = normalizarDataISO(b.data).localeCompare(normalizarDataISO(a.data));
       return porData !== 0 ? porData : Number(b.id || 0) - Number(a.id || 0);
     });
 
-  renderizarFiltros(dadosFaturasAcumulados.length, dadosFiltrados.length);
+  renderizarFiltros(
+    chaveFatura,
+    filtrarPorFatura(dadosFaturasAcumulados, chaveFatura).length,
+    dadosFiltrados.length
+  );
   filtrosSection.classList.remove('hidden');
 
-  atualizarIndicadores(dadosFiltrados);
+  atualizarIndicadores(dadosFiltrados, dadosSemPeriodo);
   summarySection.classList.remove('hidden');
   atualizarGraficos(dadosFiltrados);
+  atualizarGraficoMensal(dadosSemPeriodo, chaveFatura);
 
   const tableHeader = document.getElementById('tableHeader');
   const tableBody = document.getElementById('tableBody');
@@ -1699,9 +1741,13 @@ function exibirDashboard() {
       const isParcelado = Boolean(linha.parcelado);
       const parcelaAtualVal = isParcelado ? (linha.parcela_atual ?? '') : '';
       const totalParcelasVal = isParcelado ? (linha.total_parcelas ?? '') : '';
+      // Lançamentos antigos em DÉBITO sugerem a fatura do mês da compra
+      const faturaEdicao = ehDebito(linha)
+        ? rotuloDaChave(competenciaDaLinha(linha) || ultimaFaturaReal(dadosFaturasAcumulados))
+        : (linha.fatura ?? '');
 
       tr.innerHTML = `
-        <td class="col-fatura" data-label="Fatura"><input type="text" id="editFatura" value="${linha.fatura ?? ''}" required></td>
+        <td class="col-fatura" data-label="Fatura"><input type="text" inputmode="numeric" maxlength="7" class="input-fatura" id="editFatura" value="${faturaEdicao}" placeholder="MM/AAAA" required></td>
         <td class="col-data" data-label="Data"><input type="date" id="editData" value="${normalizarDataISO(linha.data)}" required></td>
         <td class="col-descricao" data-label="Descrição"><textarea id="editDescricao" rows="2" required>${linha.descricao ?? ''}</textarea></td>
         <td class="col-categoria" data-label="Categoria"><select id="editCategoria"></select></td>

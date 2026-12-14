@@ -62,8 +62,8 @@
         </div>
 
         <div class="campo">
-          <label for="manualFatura">Fatura (MM/AAAA ou DÉBITO)</label>
-          <input type="text" id="manualFatura" placeholder="12/2026 ou DÉBITO" required>
+          <label for="manualFatura">Fatura (MM/AAAA)</label>
+          <input type="text" inputmode="numeric" maxlength="7" class="input-fatura" id="manualFatura" placeholder="MM/AAAA" autocomplete="off" required>
         </div>
 
         <div class="campo">
@@ -108,72 +108,28 @@
 
     <!-- Filtros de visualização -->
     <section class="filtros-section hidden" id="filtrosSection" aria-label="Filtros de visualização">
-      <div class="filtros-linha">
-        <span class="filtros-rotulo">Período por</span>
-        <div class="segmentado" role="radiogroup" aria-label="Base do período">
-          <label><input type="radio" name="filtroBase" value="fatura"> Fatura</label>
-          <label><input type="radio" name="filtroBase" value="data"> Data da compra</label>
-        </div>
-        <label class="check-inline" id="filtroDebitoWrap">
-          <input type="checkbox" id="filtroIncluirDebito"> Incluir DÉBITO
-        </label>
-      </div>
-
-      <div class="filtros-linha">
-        <div class="chips" id="filtroPresets"></div>
-      </div>
-
-      <div class="filtros-linha filtros-personalizado hidden" id="filtroPersonalizado">
-        <div class="campo" data-base="fatura">
-          <label for="filtroFaturaDe">Fatura de</label>
-          <select id="filtroFaturaDe"></select>
-        </div>
-        <div class="campo" data-base="fatura">
-          <label for="filtroFaturaAte">Fatura até</label>
-          <select id="filtroFaturaAte"></select>
-        </div>
-        <div class="campo" data-base="data">
-          <label for="filtroDataDe">Compra de</label>
-          <input type="date" id="filtroDataDe">
-        </div>
-        <div class="campo" data-base="data">
-          <label for="filtroDataAte">Compra até</label>
-          <input type="date" id="filtroDataAte">
-        </div>
-      </div>
-
-      <div class="filtros-linha">
-        <span class="filtros-rotulo">Categorias</span>
-        <div class="chips" id="filtroCategorias"></div>
-        <button type="button" class="btn-link" id="filtroCategoriasTodas">Todas</button>
-        <button type="button" class="btn-link" id="filtroCategoriasNenhuma">Nenhuma</button>
-      </div>
-
       <div class="filtros-linha filtros-campos">
         <div class="campo">
-          <label for="filtroTipo">Tipo</label>
-          <select id="filtroTipo">
-            <option value="todos">Todos</option>
-            <option value="gastos">Gastos</option>
-            <option value="creditos">Créditos / estornos</option>
-          </select>
+          <label for="filtroFatura">Fatura</label>
+          <select id="filtroFatura"></select>
         </div>
+
         <div class="campo">
-          <label for="filtroParcelado">Parcelado</label>
-          <select id="filtroParcelado">
-            <option value="todos">Todos</option>
-            <option value="sim">Sim</option>
-            <option value="nao">Não</option>
-          </select>
+          <span class="campo-rotulo" id="filtroCategoriasRotulo">Categorias</span>
+          <details class="dropdown" id="filtroCategoriasDropdown">
+            <summary aria-labelledby="filtroCategoriasRotulo filtroCategoriasResumo">
+              <span id="filtroCategoriasResumo">Todas</span>
+            </summary>
+            <div class="dropdown-painel">
+              <div class="dropdown-acoes">
+                <button type="button" class="btn-link" id="filtroCategoriasTodas">Todas</button>
+                <button type="button" class="btn-link" id="filtroCategoriasNenhuma">Nenhuma</button>
+              </div>
+              <div class="dropdown-lista" id="filtroCategorias"></div>
+            </div>
+          </details>
         </div>
-        <div class="campo">
-          <label for="filtroProjecoes">Projeções</label>
-          <select id="filtroProjecoes">
-            <option value="incluir">Incluir</option>
-            <option value="ocultar">Ocultar</option>
-            <option value="somente">Somente projeções</option>
-          </select>
-        </div>
+
         <div class="campo campo-busca">
           <label for="filtroBusca">Buscar na descrição</label>
           <input type="search" id="filtroBusca" placeholder="Ex: uber, amazon…">
@@ -197,16 +153,18 @@
         <p id="kpiCreditos">R$ 0,00</p>
       </div>
       <div class="card">
-        <h3>Lançamentos</h3>
-        <p id="kpiQtdLancamentos">0</p>
+        <h3>Média mensal</h3>
+        <p id="kpiMediaMensal">R$ 0,00</p>
+        <small class="card-legenda" id="kpiMediaMensalLegenda"></small>
       </div>
       <div class="card">
         <h3>Parcelas projetadas</h3>
         <p id="kpiProjetado">R$ 0,00</p>
       </div>
       <div class="card">
-        <h3>Maior categoria</h3>
-        <p id="kpiMaiorCategoria">-</p>
+        <h3>Gastos do mês</h3>
+        <p id="kpiGastosMes">R$ 0,00</p>
+        <small class="card-legenda" id="kpiGastosMesLegenda"></small>
       </div>
     </section>
 
@@ -224,6 +182,14 @@
         <div class="chart-container">
           <canvas id="graficoPizzaCategoria"></canvas>
         </div>
+      </div>
+    </section>
+
+    <!-- Gastos por fatura: histórico e projeção -->
+    <section class="chart-card chart-mensal hidden" id="chartMensalSection">
+      <h3>Gastos por fatura: últimas 12 e próximas 12 (R$)</h3>
+      <div class="chart-container">
+        <canvas id="graficoMensal" role="img" aria-label="Gráfico de barras com o total gasto por fatura, separando lançado e projetado"></canvas>
       </div>
     </section>
 
